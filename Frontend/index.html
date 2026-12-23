@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2D Physics Engine</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+
+<body>
+  <header>
+    <h1>2D Physics Engine Simulator</h1>
+  </header>
+
+  <nav id="nav" aria-label="Lesson navigation">
+    <button type="button" data-lesson="freefall">Free Fall</button>
+    <button type="button" data-lesson="kinematics">Kinematics</button>
+    <button type="button" data-lesson="forces">Forces and Motion</button>
+    <button type="button" data-lesson="friction">Friction</button>
+    <button type="button" data-lesson="workEnergy">Work and Energy</button>
+  </nav>
+
+  <section id="lesson-description" aria-live="polite"></section>
+  <section id="controls"></section>
+
+  <label for="replaySpeed" class="sr-only">Replay Speed</label>
+  <select id="replaySpeed">
+    <option value="1">1x</option>
+    <option value="2">2x</option>
+    <option value="0.5">0.5x</option>
+  </select>
+
+  <div class="canvas-wrapper">
+    <canvas id="canvas"></canvas>
+  </div>
+
+  <div class="slider-container">
+    <input type="range" id="replaySlider" class="replaySlide" min="0" max="0" value="0" step="1" />
+  </div>
+
+  <button id="pauseBtn" onclick="togglePause()" class="button hidden">Pause</button>
+
+  <div id="timerDisplay" class="timer-display">0.00 s</div>
+
+  <div id="sim-complete" class="sim-complete">
+    <p>Simulation Complete!</p>
+    <button onclick="downloadReplay()">Download Replay</button>
+    <button onclick="downloadReplayAsVideo()">Export as Video (.webm)</button>
+  </div>
+
+  <div id="rotate-hint">Rotate your device horizontally for a better view.</div>
+
+  <script type="module" src="main.js"></script>
+</body>
+
+</html>
