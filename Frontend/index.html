@@ -4,52 +4,181 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>2D Physics Engine</title>
+  <title>PhysicsEngine v2: Interactive Physics Lab</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
   <link rel="stylesheet" href="style.css" />
 </head>
 
 <body>
-  <header>
-    <h1>2D Physics Engine Simulator</h1>
+  <header class="topbar">
+    <div class="brand">
+      <img src="favicon.svg" alt="" class="brand-icon" width="32" height="32" />
+      <div>
+        <h1>2D Physics Lab <span>v2</span></h1>
+        <p class="subtitle">Interactive 2D Mechanics &amp; Motion Lab</p>
+      </div>
+    </div>
+
+    <div class="nav-wrap">
+      <button id="navLeftBtn" type="button" class="nav-scroll-btn nav-scroll-left hidden" aria-label="Scroll lessons left">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5L5.5 8 10 12.5"/></svg>
+      </button>
+      <nav id="nav" aria-label="Lesson navigation">
+        <button type="button" data-lesson="freefall">Free Fall</button>
+        <button type="button" data-lesson="kinematics">Kinematics</button>
+        <button type="button" data-lesson="forces">Forces &amp; Motion</button>
+        <button type="button" data-lesson="friction">Friction</button>
+        <button type="button" data-lesson="workEnergy">Work &amp; Energy</button>
+      </nav>
+      <button id="navRightBtn" type="button" class="nav-scroll-btn nav-scroll-right hidden" aria-label="Scroll lessons right">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg>
+      </button>
+    </div>
+
+    <div class="header-actions">
+      <button id="themeBtn" type="button" class="btn btn-sm btn-ghost" aria-label="Toggle dark theme" title="Toggle Light / Dark mode">
+        <svg id="themeIcon" class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 10.2A5.5 5.5 0 0 1 5.8 2.5a5.5 5.5 0 1 0 7.7 7.7z"/></svg>
+        <span id="themeBtnLabel">Dark</span>
+      </button>
+      <button id="helpBtn" type="button" class="btn btn-sm btn-ghost" aria-haspopup="dialog" aria-controls="helpModal">
+        <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M6.2 6.3a1.8 1.8 0 0 1 3.4.6c0 1.2-1.6 1.5-1.6 2.5"/><circle cx="8" cy="11.8" r="0.6" fill="currentColor" stroke="none"/></svg>
+        <span>Guide</span>
+      </button>
+    </div>
   </header>
 
-  <nav id="nav" aria-label="Lesson navigation">
-    <button type="button" data-lesson="freefall">Free Fall</button>
-    <button type="button" data-lesson="kinematics">Kinematics</button>
-    <button type="button" data-lesson="forces">Forces and Motion</button>
-    <button type="button" data-lesson="friction">Friction</button>
-    <button type="button" data-lesson="workEnergy">Work and Energy</button>
-  </nav>
+  <main class="lab-layout">
+    <!-- Left / Primary Simulation Stage -->
+    <section class="stage-column">
+      <div class="lesson-banner">
+        <p id="lesson-description">Select a lesson above to begin.</p>
+        <div id="challengeBanner" class="challenge-banner hidden"></div>
+      </div>
 
-  <section id="lesson-description" aria-live="polite"></section>
-  <section id="controls"></section>
+      <div id="predictBar" class="predict-bar">
+        <label class="toggle-label">
+          <input type="checkbox" id="predictModeToggle" checked />
+          <span>Predict Mode</span>
+        </label>
+        <span id="predictPromptText" class="predict-prompt">Click on the canvas to drop a prediction pin before pressing Play.</span>
+        <button id="clearPinBtn" type="button" class="btn btn-sm btn-ghost hidden">Clear Pin</button>
+      </div>
 
-  <label for="replaySpeed" class="sr-only">Replay Speed</label>
-  <select id="replaySpeed">
-    <option value="1">1x</option>
-    <option value="2">2x</option>
-    <option value="0.5">0.5x</option>
-  </select>
+      <div class="canvas-wrapper">
+        <canvas id="canvas"></canvas>
+        <div class="canvas-zoom-bar" role="group" aria-label="Canvas zoom controls">
+          <button id="zoomOutBtn" type="button" class="zoom-btn" title="Zoom out" aria-label="Zoom out">-</button>
+          <button id="zoomResetBtn" type="button" class="zoom-btn zoom-pct" title="Reset zoom and pan">100%</button>
+          <button id="zoomInBtn" type="button" class="zoom-btn" title="Zoom in" aria-label="Zoom in">+</button>
+          <button id="zoomFitBtn" type="button" class="zoom-btn zoom-fit active" title="Auto-fit all objects in view">Auto Fit</button>
+        </div>
+      </div>
 
-  <div class="canvas-wrapper">
-    <canvas id="canvas"></canvas>
-  </div>
+      <div id="multiBallStats" class="multi-ball-stats hidden" aria-live="polite"></div>
 
-  <div class="slider-container">
-    <input type="range" id="replaySlider" class="replaySlide" min="0" max="0" value="0" step="1" />
-  </div>
+      <div class="playback-bar">
+        <div class="playback-actions">
+          <button id="startBtn" type="button" class="btn btn-primary" disabled>
+            <svg id="startBtnIcon" class="btn-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5v11l9-5.5-9-5.5z"/></svg>
+            <span id="startBtnLabel">Play</span>
+          </button>
+          <button id="finishBtn" type="button" class="btn btn-ghost hidden" disabled>
+            <svg class="btn-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5"/></svg>
+            <span>Stop</span>
+          </button>
+          <button id="replayBtn" type="button" class="btn btn-ghost" disabled>
+            <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8a4.5 4.5 0 1 0 1.3-3.2L3 6.5"/><path d="M3 3.2v3.3h3.3"/></svg>
+            <span>Replay</span>
+          </button>
+          <button id="resetBtn" type="button" class="btn btn-danger" disabled>
+            <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.5L13 6"/><path d="M13 2.5V6H9.5"/></svg>
+            <span>Try Again</span>
+          </button>
+        </div>
 
-  <button id="pauseBtn" onclick="togglePause()" class="button hidden">Pause</button>
+        <div class="replay-controls">
+          <div id="timerDisplay" class="timer-pill">t = 0.00 s</div>
+          <label for="replaySpeed">Speed</label>
+          <select id="replaySpeed">
+            <option value="0.5">0.5x</option>
+            <option value="1" selected>1x</option>
+            <option value="2">2x</option>
+          </select>
+        </div>
+      </div>
 
-  <div id="timerDisplay" class="timer-display">0.00 s</div>
+      <div class="slider-container">
+        <input type="range" id="replaySlider" class="replaySlide hidden" min="0" max="0" value="0" step="1" aria-label="Replay frame scrubber" />
+      </div>
 
-  <div id="sim-complete" class="sim-complete">
-    <p>Simulation Complete!</p>
-    <button onclick="downloadReplay()">Download Replay</button>
-    <button onclick="downloadReplayAsVideo()">Export as Video (.webm)</button>
-  </div>
+      <div id="sim-complete" class="export-bar hidden">
+        <span>Export Run:</span>
+        <button id="exportJsonBtn" type="button" class="btn btn-sm btn-ghost">JSON</button>
+        <button id="exportCsvBtn" type="button" class="btn btn-sm btn-ghost">CSV</button>
+        <button id="exportWebmBtn" type="button" class="btn btn-sm btn-ghost">Video (.webm)</button>
+      </div>
 
-  <div id="rotate-hint">Rotate your device horizontally for a better view.</div>
+      <div class="card equation-card">
+        <div class="eq-header">
+          <h2>Equations &amp; Visualizer</h2>
+          <label id="showGuideLabel" class="eq-toggle">
+            <input type="checkbox" id="showFormulaGuideToggle" checked />
+            <span>Show Guide on Canvas</span>
+          </label>
+        </div>
+        <div id="equationList" class="equation-list"></div>
+        <div id="equationReadout" class="equation-readout">Select a lesson to inspect live equations.</div>
+      </div>
+    </section>
+
+    <!-- Right / Compact Controls, Prediction & Live Graph -->
+    <aside class="inspector-column">
+      <div class="card">
+        <h2>Controls</h2>
+        <div id="controls">
+          <p class="muted">Choose a lesson tab to configure parameters.</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 id="scoreCardTitle">Prediction &amp; Score</h2>
+        <p id="predictionStatus" class="muted" aria-live="polite">Click on the canvas to drop a prediction pin.</p>
+        <div id="predictionResult" class="prediction-result hidden" aria-live="polite"></div>
+      </div>
+
+      <div class="card">
+        <h2>Live Data &amp; Graph</h2>
+        <div class="telemetry-strip">
+          <div class="tel-chip"><span>Pos (x, h)</span><strong id="telPos">0.00, 0.00 m</strong></div>
+          <div class="tel-chip"><span>Speed</span><strong id="telVel">0.00 m/s</strong></div>
+          <div class="tel-chip"><span>Accel</span><strong id="telAcc">0.00 m/s²</strong></div>
+          <div class="tel-chip"><span>PE / KE</span><strong id="telEnergy">0.0 / 0.0 J</strong></div>
+        </div>
+        <div class="chart-wrapper">
+          <canvas id="telemetryChart"></canvas>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <dialog id="helpModal" class="help-modal" tabindex="-1" aria-labelledby="helpModalTitle">
+    <div class="help-modal-header">
+      <h2 id="helpModalTitle">How to Use 2D Physics Lab</h2>
+      <button id="closeHelpBtn" type="button" class="btn btn-sm btn-ghost" aria-label="Close guide">Close</button>
+    </div>
+    <ul class="help-list">
+      <li><strong>Explore &amp; Predict:</strong> Adjust sliders on the right, click anywhere on the canvas to drop a prediction pin, then press <strong>Play</strong> to see your accuracy score.</li>
+      <li><strong>Challenge Mode:</strong> Click <strong>Try Challenge</strong> to generate a random target. Tune the green-highlighted parameter to hit the target (visual guides stay hidden until your run finishes).</li>
+      <li><strong>Equations &amp; Visualizer:</strong> Click any formula card below the canvas to view live LaTeX math and toggle analytical curves/markers on the canvas.</li>
+      <li><strong>Zoom &amp; Pan:</strong> Use <strong>+ / -</strong> or <strong>Ctrl + Scroll</strong> to zoom, drag on the canvas to pan, and click <strong>Auto Fit</strong> to frame all objects.</li>
+      <li><strong>Shortcuts:</strong> Press <strong>Space</strong> to Play/Pause, <strong>R</strong> to Reset/Try Again, and <strong>F</strong> to toggle Auto Fit.</li>
+    </ul>
+  </dialog>
 
   <script type="module" src="main.js"></script>
 </body>

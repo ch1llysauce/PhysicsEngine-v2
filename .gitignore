@@ -1,0 +1,18 @@
+# Python & ML environment
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+.env
+
+# Node / OS / Editor clutter
+node_modules/
+.DS_Store
+Thumbs.db
+*.log
+
+# Optional: uncomment to keep local AI agent rules/skills private
+# .agents/
+# .github/modernize/

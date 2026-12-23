@@ -1,1069 +1,1110 @@
-import { drawObject, drawKinematicsObject, drawForcesObject, drawFrictionObject, drawWorkEnergyObject, drawRuler, drawVelocityArrow } from "./draw.js";
-import { applyPhysics, spawnBallFreeFall, spawnBallKinematics, spawnBallForces, spawnBallFriction, spawnBallWorkEnergy } from "./physics.js";
-const PixelPerMeter = 20;
-const RulerStartX = 30;
+import {
+  FIXED_DT,
+  PIXELS_PER_METER,
+  createPhysicsObject,
+  stepPhysics,
+  computeTelemetry,
+  evaluatePrediction
+} from "./physics.js";
+import {
+  worldToCanvas,
+  canvasToWorld,
+  beginWorldClip,
+  endWorldClip,
+  drawEnvironment,
+  drawTrail,
+  drawPhysicsObject,
+  drawPredictionOverlay,
+  drawEquationGuide,
+  drawTelemetryChart
+} from "./draw.js";
+import {
+  MAX_BALLS,
+  LESSON_CONFIG,
+  generateChallenge,
+  renderLessonControls,
+  readLessonParams,
+  syncSliderInputs,
+  extractParamsFromObject,
+  renderBallSelector,
+  updateMultiBallStats,
+  updateTelemetryReadout,
+  updatePredictionCard,
+  syncActionButtons,
+  renderEquationsPanel,
+  updateEquationPanel
+} from "./ui.js";
+import { LESSON_EQUATIONS } from "./equations.js";
 
 const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
+const chartCanvas = document.getElementById("telemetryChart");
 
+let cssWidth = 800;
+let cssHeight = 400;
+
+let currentLesson = null;
+let objects = [];
+let initialObjects = [];
+let selectedBallIndex = 0;
+let recordedFrames = [];
+
+const EXTRA_BALL_PALETTES = [
+  { hi: "#ea7a4d", fill: "#c2410c", stroke: "#9a3412", trail: "rgba(194, 65, 12, 0.32)" },
+  { hi: "#2da69a", fill: "#0f766e", stroke: "#115e59", trail: "rgba(15, 118, 110, 0.32)" },
+  { hi: "#d99b38", fill: "#b45309", stroke: "#92400e", trail: "rgba(180, 83, 9, 0.32)" },
+  { hi: "#3b9d5e", fill: "#15803d", stroke: "#166534", trail: "rgba(21, 128, 61, 0.32)" },
+  { hi: "#d86b6b", fill: "#b91c1c", stroke: "#991b1b", trail: "rgba(185, 28, 28, 0.32)" },
+  { hi: "#7b8794", fill: "#475569", stroke: "#334155", trail: "rgba(71, 85, 105, 0.32)" },
+  { hi: "#6097ff", fill: "#0f62fe", stroke: "#0043ce", trail: "rgba(15, 98, 254, 0.32)" },
+  { hi: "#a8845a", fill: "#785735", stroke: "#5c4227", trail: "rgba(120, 87, 53, 0.32)" },
+  { hi: "#5f85a6", fill: "#365a7a", stroke: "#28445c", trail: "rgba(54, 90, 122, 0.32)" }
+];
+let simTime = 0;
+let accumulator = 0;
+let lastTimestamp = performance.now();
+
+let isStarted = false;
+let isPaused = false;
 let isFinished = false;
 let isReplaying = false;
-let recordedFrames = [];
-let filteredFrames = [];
-let replayIndex = 0
-let replayTimer = null;
-let isStarted = false;
-let lastReplayTime = null;
+let replayIndex = 0;
 let replaySpeed = 1;
-let replayStartTime = 0;
-let recordingStartTime = performance.now();
-let simulationStartTime = null;
-let totalElapsedTime = 0;
-let pauseStartTime = 0;
-let totalPausedDuration = 0;
+let replayElapsedMs = 0;
 
-document.getElementById("replaySpeed").addEventListener("change", (e) => {
-  replaySpeed = parseFloat(e.target.value);
-});
+let predictMode = true;
+let prediction = null;
+let evaluation = null;
+let activeChallenge = null;
+let challengeResult = null;
+let challengeCredited = false;
+let solvedCount = parseInt(localStorage.getItem("challengesSolved") || "0", 10) || 0;
 
-function toggleSimulationPause() {
-  const startBtn = document.getElementById("startBtn");
+let activeEquationId = null;
+let showFormulaGuide = true;
+let activeEquationGuide = null;
 
-  if (!isStarted && !isReplaying && !isFinished && objects.length > 0) {
-    startSimulation();
-    startBtn.textContent = "Pause";
-    return;
+// Camera zoom & pan state
+const DEFAULT_PAN_X = -1.5;
+const MIN_PAN_X = -2000;
+const MIN_ZOOM = 0.02;
+let zoom = 1;
+let panX = DEFAULT_PAN_X;
+let panY = 0;
+let autoFit = true;
+let dragState = null;
+
+function getPpm() {
+  return PIXELS_PER_METER * zoom;
+}
+
+function updateZoomButtonsUI() {
+  const pctEl = document.getElementById("zoomResetBtn");
+  if (pctEl) pctEl.textContent = `${Math.round(zoom * 100)}%`;
+  const fitEl = document.getElementById("zoomFitBtn");
+  if (fitEl) {
+    fitEl.classList.toggle("active", autoFit);
+    fitEl.setAttribute("aria-pressed", String(autoFit));
   }
+}
 
-  isPaused = !isPaused;
-  startBtn.textContent = isPaused ? "Resume" : "Pause";
-  startBtn.classList.toggle("pause-red", isPaused);
-  startBtn.style.display = "inline-block";
-
-  if (isPaused) {
-    pauseStartTime = performance.now();
+function setZoom(nextZoom, anchorCssX = null, fromManual = true) {
+  if (fromManual) autoFit = false;
+  const clamped = Math.max(MIN_ZOOM, Math.min(3.0, nextZoom));
+  if (anchorCssX !== null) {
+    const worldBefore = canvasToWorld(anchorCssX, cssHeight / 2, cssHeight, getPpm(), panX, panY).x;
+    zoom = clamped;
+    const worldAfter = canvasToWorld(anchorCssX, cssHeight / 2, cssHeight, getPpm(), panX, panY).x;
+    panX = Math.max(MIN_PAN_X, panX + (worldBefore - worldAfter));
   } else {
-    const now = performance.now();
-    const pausedDuration = now - pauseStartTime;
-    totalPausedDuration += pausedDuration;
-
-    recordingStartTime += pausedDuration;
-
-    requestAnimationFrame(update);
+    zoom = clamped;
   }
+  updateZoomButtonsUI();
+  renderScene();
 }
 
-
-function startSimulation() {
-  if (isStarted || isReplaying || isFinished || objects.length === 0) return;
-
-  console.log("Starting simulation. Objects length:", objects.length);
-
-  isStarted = true;
-  isPaused = false;
-  simulationStartTime = performance.now();
-  recordingStartTime = performance.now();
-
-  const startBtn = document.getElementById("startBtn");
-  startBtn.textContent = "Pause";
-
-
-  if (isReplaying && !isPaused && replayIndex < recordedFrames.length) {
-    const now = performance.now();
-    const elapsed = (now - replayStartTime) * replaySpeed / 1000;
-
-    const timerDisplay = document.getElementById("timerDisplay");
-    if (timerDisplay) {
-      timerDisplay.innerText = `${elapsed.toFixed(2)} s`;
-    }
-
-    if (replayIndex == recordedFrames.length - 1) {
-      isReplaying = false;
-      isFinished = true;
-
-      const lastFrame = recordedFrames[replayIndex];
-      if (timerDisplay && lastFrame?.time != null) {
-        timerDisplay.innerText = `${(lastFrame.time / 1000).toFixed(2)} s`;
-      }
-    }
-
-  }
-
-  requestAnimationFrame(update);
-}
-
-
-function prepareNewSimulation() {
-  clearTimeout(replayTimer);
-
-  recordedFrames = [];
-  replayIndex = 0;
-  isStarted = false;
-  isReplaying = false;
-  isPaused = false;
-  isFinished = false;
-  lastReplayTime = null;
-  replayStartTime = null;
-  simulationStartTime = null;
-  totalElapsedTime = 0;
-
-  const startBtn = document.getElementById("startBtn");
-  if (startBtn) {
-    startBtn.disabled = false;
-    startBtn.classList.remove("opacity-50", "cursor-not-allowed");
-  }
-
-  const simComplete = document.getElementById("sim-complete");
-  if (simComplete) {
-    simComplete.classList.remove("visible");
-    simComplete.style.display = "none";
-  }
-
-  const slider = document.getElementById("replaySlider");
-  if (slider) {
-    slider.style.display = "none";
-  }
-
-  const spawnBtn = document.getElementById("spawnBtn");
-  if (spawnBtn) {
-    spawnBtn.disabled = false;
-    spawnBtn.classList.add("opacity-50", "cursor-not-allowed");
-  }
-
-  const clearBtn = document.getElementById("clearBtn");
-  if (clearBtn) {
-    clearBtn.disabled = false;
-    clearBtn.classList.add("opacity-50", "cursor-not-allowed");
-  }
-
-  const replayBtn = document.getElementById("replayBtn");
-  if (replayBtn) {
-    replayBtn.disabled = true;
-    replayBtn.classList.remove("opacity-50", "cursor-not-allowed");
-  }
-
-  const pauseBtn = document.getElementById("pauseBtn");
-  if (pauseBtn) {
-    pauseBtn.disabled = false;
-    pauseBtn.classList.add("opacity-50", "cursor-not-allowed");
-  }
-
-  const timerDisplay = document.getElementById("timerDisplay");
-  if (timerDisplay) {
-    timerDisplay.innerText = `0.00 s`;
-  }
-
-}
-
-function replayLoop(timestamp) {
-  if (!isReplaying || isPaused) return;
-
-  if (!lastReplayTime) lastReplayTime = timestamp;
-
-  const currentTime = (timestamp - replayStartTime) * replaySpeed;
-
-
-  while (
-    replayIndex < filteredFrames.length - 1 &&
-    filteredFrames[replayIndex + 1].time <= currentTime
-  ) {
-    replayIndex++;
-
-    const slider = document.getElementById("replaySlider");
-    if (slider) slider.value = replayIndex;
-  }
-
-  if (replayIndex >= filteredFrames.length && currentTime >= filteredFrames[filteredFrames.length - 1]?.time) {
-    replayIndex = filteredFrames.length - 1;
-    isReplaying = false;
-    return;
-
-  }
-
-  const frame = filteredFrames[replayIndex];
-  objects = frame.objects.map(o => ({ ...o }));
-
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  drawRuler(ctx, canvas, PixelPerMeter, RulerStartX);
-
-  for (const obj of objects) {
-    switch (currentLesson) {
-      case "freefall":
-        drawObject(ctx, obj, PixelPerMeter, canvas);
-        drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-        break;
-      case "kinematics":
-        drawKinematicsObject(ctx, obj, PixelPerMeter);
-        drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-        break;
-      case "forces":
-        drawForcesObject(ctx, obj, PixelPerMeter);
-        drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-        break;
-      case "friction":
-        drawFrictionObject(ctx, obj, PixelPerMeter);
-        drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-        break;
-      case "workEnergy":
-        drawWorkEnergyObject(ctx, obj, PixelPerMeter, canvas);
-        drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-        break;
+function fitAllObjects(shouldRender = true) {
+  let minX = DEFAULT_PAN_X;
+  let maxX = 12;
+  let maxY = 12;
+  for (const o of objects) {
+    minX = Math.min(minX, o.x - o.radius - 3);
+    maxX = Math.max(maxX, o.x + o.radius + 4);
+    maxY = Math.max(maxY, o.y + o.radius + 4);
+    for (const pt of o.trail ?? []) {
+      minX = Math.min(minX, pt.x - o.radius - 3);
+      maxX = Math.max(maxX, pt.x + o.radius + 4);
+      maxY = Math.max(maxY, pt.y + o.radius + 4);
     }
   }
-
-  const slider = document.getElementById("replaySlider");
-  if (slider) {
-    slider.addEventListener("input", handleSliderScrub);
+  if (activeChallenge) {
+    minX = Math.min(minX, activeChallenge.targetX - 3);
+    maxX = Math.max(maxX, activeChallenge.targetX + 4);
+    maxY = Math.max(maxY, activeChallenge.targetY + 4);
+  }
+  if (prediction) {
+    minX = Math.min(minX, prediction.x - 3);
+    maxX = Math.max(maxX, prediction.x + 3);
+    maxY = Math.max(maxY, prediction.y + 3);
   }
 
-  if (isReplaying && !isPaused && replayIndex < recordedFrames.length) {
-    const now = performance.now();
-    const elapsed = (now - replayStartTime) * replaySpeed / 1000;
+  const plotW = Math.max(200, cssWidth - 72);
+  const plotH = Math.max(150, cssHeight - 54);
+  const ppmX = plotW / Math.max(12, maxX - minX);
+  const ppmY = plotH / Math.max(8, maxY);
+  const targetZoom = Math.min(1, Math.max(MIN_ZOOM, Math.min(ppmX, ppmY) / PIXELS_PER_METER));
 
-    const timerDisplay = document.getElementById("timerDisplay");
-    if (timerDisplay) {
-      timerDisplay.innerText = `${elapsed.toFixed(2)} s`;
-    }
-
-    if (replayIndex == recordedFrames.length - 1) {
-      isReplaying = false;
-      isFinished = true;
-
-      const lastFrame = recordedFrames[replayIndex];
-      if (timerDisplay && lastFrame?.time != null) {
-        timerDisplay.innerText = `${(lastFrame.time / 1000).toFixed(2)} s`;
-      }
-    }
-  }
-
-  const pauseBtn = document.getElementById("pauseBtn");
-  if (replayIndex === recordedFrames.length - 1 &&
-    currentTime >= recordedFrames[recordedFrames.length - 1].time) {
-    pauseBtn.disabled = true;
-    pauseBtn.textContent = "Pause";
-    pauseBtn.classList.remove("pause-red");
-  }
-  requestAnimationFrame(replayLoop);
-}
-
-function handleSliderScrub(e) {
-  let index = parseInt(e.target.value);
-  if (isNaN(index) || index < 0 || index >= recordedFrames.length) return;
-
-  while (index < recordedFrames.length && recordedFrames[index].paused) {
-    index++;
-  }
-
-  replayIndex = index;
-  isReplaying = true;
-  isPaused = true;
-
-  const frame = recordedFrames[replayIndex];
-  objects = frame.objects.map(o => ({ ...o }));
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  drawRuler(ctx, canvas, PixelPerMeter, RulerStartX);
-
-  for (const obj of objects) {
-    switch (currentLesson) {
-      case "freefall":
-        drawObject(ctx, obj, PixelPerMeter, canvas);
-        drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-        break;
-      case "kinematics":
-        drawKinematicsObject(ctx, obj, PixelPerMeter);
-        drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-        break;
-      case "forces":
-        drawForcesObject(ctx, obj, PixelPerMeter);
-        drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-        break;
-      case "friction":
-        drawFrictionObject(ctx, obj, PixelPerMeter);
-        drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-        break;
-      case "workEnergy":
-        drawWorkEnergyObject(ctx, obj, PixelPerMeter, canvas);
-        drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-        break;
-    }
-  }
-
-  const pauseBtn = document.getElementById("pauseBtn");
-  if (pauseBtn) {
-    const atLastFrame = replayIndex === recordedFrames.length - 1;
-    pauseBtn.disabled = atLastFrame;
-    pauseBtn.textContent = "Resume";
-    pauseBtn.classList.remove("pause-red");
-  }
-
-  const timerDisplay = document.getElementById("timerDisplay");
-  if (timerDisplay && recordedFrames[replayIndex]?.time != null) {
-    timerDisplay.innerText = `${(recordedFrames[replayIndex].time / 1000).toFixed(2)} s`;
-  }
-
+  panX = minX;
+  panY = 0;
+  zoom = targetZoom;
+  updateZoomButtonsUI();
+  if (shouldRender) renderScene();
 }
 
 function resizeCanvas() {
   const wrapper = canvas.parentElement;
-  const width = wrapper.clientWidth;
-  const height = width / 2;
+  if (!wrapper) return;
+  cssWidth = wrapper.clientWidth || 800;
+  cssHeight = Math.max(260, wrapper.clientHeight || cssWidth / 2);
+  const dpr = window.devicePixelRatio || 1;
 
-  canvas.width = width;
-  canvas.height = height;
-  canvas.style.width = `${width}px`;
-  canvas.style.height = `${height}px`;
-
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  canvas.width = Math.floor(cssWidth * dpr);
+  canvas.height = Math.floor(cssHeight * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  renderScene();
 }
 
 window.addEventListener("resize", resizeCanvas);
-resizeCanvas();
 
-let objects = [];
-let currentLesson = null;
-let lastTime = performance.now();
-let isPaused = false;
-
-function togglePause() {
-  const pauseBtn = document.getElementById("pauseBtn");
-  if (!pauseBtn) return;
-
-  if (!isReplaying) return;
-
-  isPaused = !isPaused;
-
-  if (isPaused) {
-    pauseBtn.textContent = "Resume";
-    pauseBtn.classList.add("pause-red");
-
-    drawCurrentReplayFrame();
-
-  } else {
-    pauseBtn.textContent = "Pause";
-    pauseBtn.classList.remove("pause-red");
-
-    const currentScrubTime = recordedFrames[replayIndex]?.time ?? 0;
-    replayStartTime = performance.now() - currentScrubTime / replaySpeed;
-    lastReplayTime = null;
-
-    requestAnimationFrame(replayLoop);
-  }
+function cloneObjectsForSnapshot(list) {
+  return list.map((o) => ({
+    ...o,
+    trail: o.trail ? o.trail.map((pt) => ({ ...pt })) : []
+  }));
 }
 
+function recordSnapshot() {
+  recordedFrames.push({
+    time: Math.round(simTime * 1000),
+    lesson: currentLesson,
+    objects: cloneObjectsForSnapshot(objects)
+  });
+}
 
-function drawCurrentReplayFrame() {
-  const frame = recordedFrames[replayIndex];
-  if (frame) {
-    objects = frame.objects.map(o => ({ ...o }));
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    drawRuler(ctx, canvas, PixelPerMeter, RulerStartX);
-    for (const obj of objects) {
-      drawObject(ctx, obj);
+function switchLesson(lesson, overrideParams = null, challenge = null) {
+  if (!LESSON_CONFIG[lesson]) return;
+  currentLesson = lesson;
+  localStorage.setItem("currentLesson", lesson);
+
+  activeChallenge = challenge;
+  challengeResult = null;
+  challengeCredited = false;
+  prediction = null;
+  evaluation = null;
+  zoom = 1;
+  panX = DEFAULT_PAN_X;
+  panY = 0;
+  autoFit = true;
+  updateZoomButtonsUI();
+  activeEquationId = LESSON_EQUATIONS[lesson]?.[0]?.id ?? null;
+  // Hide visual formula guide by default in Challenge Mode so it doesn't spoil the answer (can still toggle as hint)
+  showFormulaGuide = !Boolean(challenge);
+
+  document.querySelectorAll("#nav button").forEach((btn) => {
+    const isActive = btn.dataset.lesson === lesson;
+    btn.classList.toggle("active", isActive);
+    if (isActive) {
+      btn.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
     }
+  });
+  requestAnimationFrame(updateNavScrollHints);
 
-    const slider = document.getElementById("replaySlider");
-    if (slider) slider.value = replayIndex;
+  renderLessonControls(
+    lesson,
+    {
+      onAddBall: handleAddBall,
+      onRandomize: handleRandomizeBalls,
+      onResetSingleBall: handleResetSingleBall,
+      onParamChange: handleParamChange,
+      onLoadChallenge: handleLoadChallenge,
+      onNextChallenge: handleNextChallenge
+    },
+    overrideParams,
+    challenge?.highlightField ?? null
+  );
+
+  renderEquationsPanel(lesson, activeEquationId, handleSelectEquation);
+
+  resetSimulation(false);
+  handleAddBall();
+}
+
+function handleAddBall() {
+  if (!currentLesson || isStarted || isReplaying || objects.length >= MAX_BALLS) return;
+  if (isFinished) {
+    resetSimulation(false);
+  }
+  const params = readLessonParams(currentLesson);
+  const obj = createPhysicsObject(currentLesson, params);
+
+  // Auto-offset if new ball would overlap any existing ball
+  if (objects.length > 0) {
+    let attempts = 0;
+    while (
+      attempts < 12 &&
+      objects.some((o) => Math.hypot(o.x - obj.x, o.y - obj.y) < o.radius + obj.radius + 2.0)
+    ) {
+      obj.x += 4.0;
+      attempts++;
+    }
+    obj.trail = [{ t: 0, x: obj.x, y: obj.y, vx: obj.vx, vy: obj.vy }];
+    syncSliderInputs(currentLesson, { initX: Number(obj.x.toFixed(1)) });
+  }
+
+  obj.ballNum = objects.length + 1;
+  obj.spawnParams = { ...params, initX: Number(obj.x.toFixed(1)) };
+  if (objects.length > 0) {
+    obj.customPalette = EXTRA_BALL_PALETTES[(objects.length - 1) % EXTRA_BALL_PALETTES.length];
+  }
+
+  objects.push(obj);
+  selectedBallIndex = objects.length - 1;
+  initialObjects = cloneObjectsForSnapshot(objects);
+  updateUIState();
+  renderScene();
+}
+
+function randRange(min, max, step = 0.5) {
+  const steps = Math.round((max - min) / step);
+  const val = min + Math.floor(Math.random() * (steps + 1)) * step;
+  return Number(val.toFixed(2));
+}
+
+function buildRandomBallParams(lesson) {
+  const base = readLessonParams(lesson);
+  switch (lesson) {
+    case "freefall":
+      return {
+        ...base,
+        initX: randRange(2, 34, 1),
+        initHeight: randRange(3, 24, 0.5),
+        restitution: randRange(0.35, 0.95, 0.05),
+        initVel: randRange(-5, 8, 0.5)
+      };
+    case "kinematics":
+      return {
+        ...base,
+        initX: randRange(1, 30, 1),
+        initY: randRange(0, 14, 0.5),
+        initVelX: randRange(-12, 16, 0.5),
+        initVelY: randRange(0, 14, 0.5),
+        accelX: 0,
+        accelY: -9.8
+      };
+    case "forces":
+      return {
+        ...base,
+        initX: randRange(1, 28, 1),
+        initY: randRange(0, 12, 0.5),
+        force: randRange(6, 30, 1),
+        angle: randRange(-25, 75, 5),
+        mass: randRange(0.5, 3.5, 0.5),
+        initVelX: randRange(-6, 8, 0.5),
+        initVelY: randRange(-4, 6, 0.5)
+      };
+    case "friction":
+      return {
+        ...base,
+        initX: randRange(0, 22, 1),
+        initY: randRange(0, 8, 0.5),
+        initVelX: randRange(3, 18, 0.5),
+        friction: randRange(0.15, 0.95, 0.05),
+        mass: randRange(0.5, 4, 0.5)
+      };
+    case "workEnergy":
+      return {
+        ...base,
+        initX: randRange(2, 34, 1),
+        initHeight: randRange(3, 24, 0.5),
+        restitution: randRange(0.4, 0.95, 0.05),
+        mass: randRange(0.5, 4, 0.5),
+        initVelX: randRange(-6, 6, 0.5)
+      };
+    default:
+      return base;
   }
 }
 
+function handleRandomizeBalls() {
+  if (!currentLesson || activeChallenge || ((isStarted || isReplaying) && !isPaused)) return;
+  resetSimulation(false);
 
-function spawnBallFreeFallWrapper() {
-  if (!isStarted && !isReplaying) {
-    prepareNewSimulation();
+  const count = 1 + Math.floor(Math.random() * 7); // 1 to 7 balls
+  const spawned = [];
+
+  for (let i = 0; i < count; i++) {
+    let params = buildRandomBallParams(currentLesson);
+    let obj = createPhysicsObject(currentLesson, params);
+    let tries = 0;
+    while (
+      tries < 15 &&
+      spawned.some((o) => Math.hypot(o.x - obj.x, o.y - obj.y) < o.radius + obj.radius + 1.5)
+    ) {
+      params = buildRandomBallParams(currentLesson);
+      obj = createPhysicsObject(currentLesson, params);
+      tries++;
+    }
+    obj.ballNum = i + 1;
+    obj.spawnParams = { ...params };
+    if (i > 0) {
+      obj.customPalette = EXTRA_BALL_PALETTES[(i - 1) % EXTRA_BALL_PALETTES.length];
+    }
+    spawned.push(obj);
   }
-  spawnBallFreeFall(canvas, PixelPerMeter, RulerStartX, objects);
-  if (!simulationStartTime) {
-    simulationStartTime = performance.now();
-    recordingStartTime = performance.now();
-  }
+
+  objects = spawned;
+  selectedBallIndex = 0;
+  initialObjects = cloneObjectsForSnapshot(objects);
+  syncSliderInputs(currentLesson, objects[0].spawnParams);
+  updateUIState();
+  renderScene();
 }
 
-function spawnBallKinematicsWrapper() {
-  if (!isStarted && !isReplaying) {
-    prepareNewSimulation();
-  }
-  spawnBallKinematics(canvas, PixelPerMeter, RulerStartX, objects);
-  if (!simulationStartTime) {
-    simulationStartTime = performance.now();
-    recordingStartTime = performance.now();
-  }
+function handleSelectBall(idx) {
+  if (idx < 0 || idx >= objects.length) return;
+  selectedBallIndex = idx;
+  const ball = objects[selectedBallIndex];
+  syncSliderInputs(currentLesson, ball.spawnParams ?? extractParamsFromObject(ball));
+  updateUIState();
+  renderScene();
 }
 
-function spawnBallForcesWrapper() {
-  if (!isStarted && !isReplaying) {
-    prepareNewSimulation();
-  }
-  spawnBallForces(canvas, PixelPerMeter, RulerStartX, objects);
-  if (!simulationStartTime) {
-    simulationStartTime = performance.now();
-    recordingStartTime = performance.now();
-  }
+function handleResetSingleBall() {
+  if (!currentLesson || isStarted || isReplaying) return;
+  isFinished = false;
+  simTime = 0;
+  recordedFrames = [];
+  evaluation = null;
+  challengeResult = null;
+  const params = readLessonParams(currentLesson);
+  const obj = createPhysicsObject(currentLesson, params);
+  obj.ballNum = 1;
+  obj.spawnParams = { ...params };
+  objects = [obj];
+  selectedBallIndex = 0;
+  initialObjects = cloneObjectsForSnapshot(objects);
+  updateUIState();
+  renderScene();
 }
 
-function spawnBallFrictionWrapper() {
-  if (!isStarted && !isReplaying) {
-    prepareNewSimulation();
+function handleParamChange() {
+  if (!currentLesson || isStarted || isReplaying) return;
+  const wasFinished = isFinished;
+  isFinished = false;
+  simTime = 0;
+  recordedFrames = [];
+  evaluation = null;
+  challengeResult = null;
+
+  const params = readLessonParams(currentLesson);
+  if (objects.length > 1 && !wasFinished) {
+    const idx = Math.max(0, Math.min(objects.length - 1, selectedBallIndex));
+    const prev = objects[idx];
+    const updated = createPhysicsObject(currentLesson, params);
+    updated.ballNum = prev.ballNum;
+    updated.customPalette = prev.customPalette;
+    updated.spawnParams = { ...params };
+    objects[idx] = updated;
+  } else if (objects.length > 1 && wasFinished && initialObjects.length > 1) {
+    objects = cloneObjectsForSnapshot(initialObjects);
+    selectedBallIndex = Math.max(0, Math.min(objects.length - 1, selectedBallIndex));
+  } else {
+    const obj = createPhysicsObject(currentLesson, params);
+    obj.ballNum = 1;
+    obj.spawnParams = { ...params };
+    objects = [obj];
+    selectedBallIndex = 0;
   }
-  spawnBallFriction(canvas, PixelPerMeter, RulerStartX, objects);
-  if (!simulationStartTime) {
-    simulationStartTime = performance.now();
-    recordingStartTime = performance.now();
-  }
+  initialObjects = cloneObjectsForSnapshot(objects);
+  updateUIState();
+  renderScene();
 }
 
-function spawnBallWorkEnergyWrapper() {
-  if (!isStarted && !isReplaying) {
-    prepareNewSimulation();
-  }
-  spawnBallWorkEnergy(canvas, PixelPerMeter, RulerStartX, objects);
-  if (!simulationStartTime) {
-    simulationStartTime = performance.now();
-    recordingStartTime = performance.now();
-  }
+function handleSelectEquation(eqId) {
+  activeEquationId = eqId;
+  renderEquationsPanel(currentLesson, activeEquationId, handleSelectEquation);
+  updateUIState();
+  renderScene();
 }
 
-function clearCanvas() {
-  objects = [];
-  ctx.fillStyle = "#ffffff";
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  drawRuler(ctx, canvas, PixelPerMeter, RulerStartX);
+function handleLoadChallenge() {
+  if (!currentLesson || ((isStarted || isReplaying) && !isPaused)) return;
+  if (activeChallenge) {
+    switchLesson(currentLesson, null, null);
+    return;
+  }
+  handleNextChallenge();
+}
+
+function handleNextChallenge() {
+  if (!currentLesson || ((isStarted || isReplaying) && !isPaused)) return;
+  const challenge = generateChallenge(currentLesson);
+  if (!challenge) return;
+  switchLesson(currentLesson, challenge.defaults, challenge);
+}
+
+function toggleStartPause() {
+  if (isReplaying) {
+    isPaused = !isPaused;
+    updateUIState();
+    return;
+  }
+
+  // 1-click Play Again when run is already finished
+  if (isFinished) {
+    isFinished = false;
+    simTime = 0;
+    recordedFrames = [];
+    evaluation = null;
+    challengeResult = null;
+    if (initialObjects.length > 0) {
+      objects = cloneObjectsForSnapshot(initialObjects);
+    } else {
+      handleParamChange();
+    }
+  }
+
+  if (!isStarted && !isFinished && objects.length > 0) {
+    initialObjects = cloneObjectsForSnapshot(objects);
+    isStarted = true;
+    isPaused = false;
+    simTime = 0;
+    accumulator = 0;
+    recordedFrames = [];
+    evaluation = null;
+    challengeResult = null;
+    recordSnapshot();
+    updateUIState();
+    return;
+  }
+
+  if (isStarted && !isFinished) {
+    isPaused = !isPaused;
+    updateUIState();
+  }
 }
 
 function finishSimulation() {
-  isFinished = true;
-  isPaused = true;
-
-  const spawnBtn = document.getElementById("spawnBtn");
-  if (spawnBtn) {
-    spawnBtn.disabled = true;
-    spawnBtn.classList.add("opacity-50", "cursor-not-allowed");
-  }
-
-  const startBtn = document.getElementById("startBtn");
-  if (startBtn) {
-    startBtn.disabled = true;
-    startBtn.classList.add("opacity-50", "cursor-not-allowed");
-    startBtn.textContent = "Start";
-  }
-
-  const clearBtn = document.getElementById("clearBtn");
-  if (clearBtn) {
-    clearBtn.disabled = true;
-    clearBtn.classList.add("opacity-50", "cursor-not-allowed");
-  }
-
-  const replayBtn = document.getElementById("replayBtn");
-  if (replayBtn) {
-    replayBtn.disabled = false;
-    replayBtn.classList.remove("opacity-50", "cursor-not-allowed");
-  }
-
-  const simComplete = document.getElementById("sim-complete");
-  if (simComplete) {
-    simComplete.style.display = "block";
-    requestAnimationFrame(() => simComplete.classList.add("visible"));
-  }
-
-}
-
-function replaySimulation() {
-  if (recordedFrames.length === 0) return;
-
-  isReplaying = true;
+  if (!isStarted || isFinished) return;
+  isStarted = false;
   isPaused = false;
-  isFinished = false;
-  replayIndex = 0;
+  isFinished = true;
 
-  const simComplete = document.getElementById("sim-complete");
-  if (simComplete) {
-    simComplete.classList.add("visible");
+  if (objects.length > 0) {
+    const primary = objects[0];
+    if (prediction) {
+      evaluation = evaluatePrediction(prediction, primary, currentLesson);
+    }
+    if (activeChallenge) {
+      challengeResult = evaluateChallenge(activeChallenge, primary, currentLesson);
+      if (challengeResult.passed && !challengeCredited) {
+        challengeCredited = true;
+        solvedCount += 1;
+        localStorage.setItem("challengesSolved", String(solvedCount));
+      }
+    }
   }
 
   const slider = document.getElementById("replaySlider");
-  slider.max = recordedFrames.length - 1;
-  slider.value = 0;
-  slider.style.display = "block";
+  if (slider && recordedFrames.length > 0) {
+    slider.max = String(recordedFrames.length - 1);
+    slider.value = String(recordedFrames.length - 1);
+  }
 
-  startReplay();
+  updateUIState();
+  renderScene();
 }
 
+function evaluateChallenge(challenge, obj, lesson) {
+  let checkX = obj.x;
+  let checkY = Math.max(0, obj.y - obj.radius);
+  let detailText = "";
+  let hintText = "";
+  let shortVal = "";
+
+  if (lesson === "freefall" || lesson === "workEnergy") {
+    checkY = obj.postImpactMaxY > 0 ? obj.postImpactMaxY : checkY;
+    shortVal = `${checkY.toFixed(2)} m`;
+    detailText = `Your 1st bounce peaked at ${checkY.toFixed(2)} m (Target: ${challenge.targetY.toFixed(2)} m).`;
+    hintText = checkY < challenge.targetY
+      ? "Too low! Increase Restitution & press Play Again"
+      : "Too high! Decrease Restitution & press Play Again";
+  } else if (lesson === "kinematics") {
+    if (challenge.targetY <= 0.1 && obj.firstImpactX !== null) {
+      checkX = obj.firstImpactX;
+      checkY = 0;
+    }
+    shortVal = `x = ${checkX.toFixed(2)} m`;
+    detailText = `Your ball landed at x = ${checkX.toFixed(2)} m (Target: ${challenge.targetX.toFixed(2)} m).`;
+    hintText = checkX < challenge.targetX
+      ? "Too short! Increase Launch Vx or Launch Vy & press Play Again"
+      : "Overshot! Lower Launch Vx or Launch Vy & press Play Again";
+  } else if (lesson === "friction") {
+    checkY = 0;
+    shortVal = `x = ${checkX.toFixed(2)} m`;
+    detailText = `Your ball stopped at x = ${checkX.toFixed(2)} m (Target: ${challenge.targetX.toFixed(2)} m).`;
+    hintText = checkX < challenge.targetX
+      ? "Stopped early! Lower Friction (μ) or increase Slide Speed Vx"
+      : "Slid too far! Increase Friction (μ) or lower Slide Speed Vx";
+  } else if (lesson === "forces") {
+    let bestDist = Math.hypot(checkX - challenge.targetX, checkY - challenge.targetY);
+    for (const pt of obj.trail ?? []) {
+      const py = Math.max(0, pt.y - obj.radius);
+      const d = Math.hypot(pt.x - challenge.targetX, py - challenge.targetY);
+      if (d < bestDist) {
+        bestDist = d;
+        checkX = pt.x;
+        checkY = py;
+      }
+    }
+    shortVal = `(${checkX.toFixed(1)}, ${checkY.toFixed(1)}m)`;
+    detailText = `Closest pass was (${checkX.toFixed(2)} m, ${checkY.toFixed(2)} m) vs target (${challenge.targetX.toFixed(2)} m, ${challenge.targetY.toFixed(2)} m).`;
+    hintText = "Missed target. Adjust Applied Force or Force Angle & press Play Again";
+  }
+
+  const dist = Math.hypot(checkX - challenge.targetX, checkY - challenge.targetY);
+  const passed = dist <= challenge.toleranceM / 2;
+  return { passed, actualX: checkX, actualY: checkY, detailText, hintText, shortVal };
+}
 
 function startReplay() {
   if (recordedFrames.length === 0) return;
-
-  filteredFrames = trimIdleFrames();
-
-  replayIndex = 0;
+  isStarted = false;
   isReplaying = true;
   isPaused = false;
-  lastReplayTime = null;
-  replayStartTime = performance.now();
+  replayIndex = 0;
+  replayElapsedMs = 0;
+  objects = cloneObjectsForSnapshot(recordedFrames[0].objects);
 
-  const pauseBtn = document.getElementById("pauseBtn");
-  pauseBtn.style.display = "inline-block";
-  pauseBtn.textContent = "Pause";
-  pauseBtn.classList.remove("pause-red");
-
-  requestAnimationFrame(replayLoop);
-}
-
-function trimIdleFrames() {
-  const threshold = 0.01;
-
-  const firstActiveIndex = recordedFrames.findIndex(frame =>
-    frame.objects?.some(o =>
-      Math.abs(o.vx || 0) > threshold || Math.abs(o.vy || 0) > threshold
-    )
-  );
-
-  if (firstActiveIndex > 0) {
-    return recordedFrames.slice(firstActiveIndex);
+  const slider = document.getElementById("replaySlider");
+  if (slider) {
+    slider.max = String(recordedFrames.length - 1);
+    slider.value = "0";
   }
-  return recordedFrames;
+
+  updateUIState();
+  renderScene();
 }
 
-
-function resetSimulation() {
-  clearTimeout(replayTimer);
-
+function resetSimulation(clearChallenge = true) {
   isStarted = false;
   isPaused = false;
   isFinished = false;
   isReplaying = false;
-  recordedFrames = [];
+  simTime = 0;
+  accumulator = 0;
   replayIndex = 0;
-  clearCanvas();
-
-  const simComplete = document.getElementById("sim-complete");
-  if (simComplete) {
-    simComplete.classList.remove("visible");
-    setTimeout(() => {
-      simComplete.style.display = "none";
-    }, 500);
+  replayElapsedMs = 0;
+  objects = [];
+  recordedFrames = [];
+  evaluation = null;
+  challengeResult = null;
+  if (clearChallenge) {
+    activeChallenge = null;
   }
 
-  const slider = document.getElementById("replaySlider");
-  slider.style.display = "none";
+  updateUIState();
+  renderScene();
+}
 
-  const spawnBtn = document.getElementById("spawnBtn");
-  if (spawnBtn) {
-    spawnBtn.disabled = false;
-    spawnBtn.classList.add("opacity-50", "cursor-not-allowed");
+function findBallAtCanvasPoint(cx, cy) {
+  if (objects.length <= 1) return -1;
+  const ppm = getPpm();
+  let bestIdx = -1;
+  let bestDistPx = Infinity;
+  objects.forEach((o, idx) => {
+    const pos = worldToCanvas(o.x, o.y, cssHeight, ppm, panX, panY);
+    const dPx = Math.hypot(cx - pos.cx, cy - pos.cy);
+    const hitRadiusPx = Math.max(22, o.radius * ppm + 10);
+    if (dPx <= hitRadiusPx && dPx < bestDistPx) {
+      bestDistPx = dPx;
+      bestIdx = idx;
+    }
+  });
+  return bestIdx;
+}
+
+function handleCanvasPointerDown(e) {
+  if (e.button !== 0 && e.button !== 1) return;
+
+  // Select a ball immediately on pointerdown so moving balls are easy to click during animation
+  if (e.button === 0 && objects.length > 1) {
+    const rect = canvas.getBoundingClientRect();
+    const hitIdx = findBallAtCanvasPoint(e.clientX - rect.left, e.clientY - rect.top);
+    if (hitIdx !== -1) {
+      dragState = null;
+      handleSelectBall(hitIdx);
+      return;
+    }
   }
 
-  const startBtn = document.getElementById("startBtn");
-  if (startBtn) {
-    startBtn.disabled = true;
-    startBtn.classList.add("opacity-50", "cursor-not-allowed");
-    startBtn.textContent = "Start";
-  }
+  dragState = {
+    startX: e.clientX,
+    startY: e.clientY,
+    startPanX: panX,
+    startPanY: panY,
+    moved: false
+  };
+}
 
-  const clearBtn = document.getElementById("clearBtn");
-  if (clearBtn) {
-    clearBtn.disabled = false;
-    clearBtn.classList.add("opacity-50", "cursor-not-allowed");
+function handleCanvasPointerMove(e) {
+  if (!dragState) return;
+  const dx = e.clientX - dragState.startX;
+  const dy = e.clientY - dragState.startY;
+  if (!dragState.moved && Math.hypot(dx, dy) > 4) {
+    dragState.moved = true;
   }
-
-  const replayBtn = document.getElementById("replayBtn");
-  if (replayBtn) {
-    replayBtn.disabled = true;
-    replayBtn.classList.remove("opacity-50", "cursor-not-allowed");
-  }
-
-  const pauseBtn = document.getElementById("pauseBtn");
-  if (pauseBtn) {
-    pauseBtn.style.display = "none";
-    pauseBtn.textContent = "Pause";
+  if (dragState.moved) {
+    autoFit = false;
+    panX = Math.max(MIN_PAN_X, dragState.startPanX - dx / getPpm());
+    panY = Math.max(0, Math.min(80, dragState.startPanY + dy / getPpm()));
+    updateZoomButtonsUI();
+    renderScene();
   }
 }
 
-function downloadReplay() {
-  if (recordedFrames.length === 0) return;
+function handleCanvasPointerUp(e) {
+  if (!dragState) return;
+  const wasDrag = dragState.moved;
+  dragState = null;
+  if (wasDrag) return;
 
-  const blob = new Blob([JSON.stringify(recordedFrames)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
+  const rect = canvas.getBoundingClientRect();
+  const cx = e.clientX - rect.left;
+  const cy = e.clientY - rect.top;
+  const ppm = getPpm();
+  const world = canvasToWorld(cx, cy, cssHeight, ppm, panX, panY);
 
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = "replay.json";
-  a.click();
+  if (!predictMode || activeChallenge || !currentLesson || isStarted || isReplaying) return;
+  if (isFinished) {
+    handleParamChange();
+  }
 
-  URL.revokeObjectURL(url);
+  if (currentLesson === "friction" && world.y < 1.2) {
+    world.y = 0;
+  }
+
+  prediction = world;
+  updateUIState();
+  renderScene();
 }
 
-function downloadReplayAsVideo(playbackSpeed = 1.0) {
-  if (recordedFrames.length === 0) return;
+function getSelectedBall() {
+  if (objects.length === 0) return null;
+  selectedBallIndex = Math.max(0, Math.min(objects.length - 1, selectedBallIndex));
+  return objects[selectedBallIndex];
+}
 
+function updateUIState() {
+  canvas.classList.toggle("predict-cursor", predictMode && !activeChallenge && !isStarted && !isReplaying);
+
+  syncActionButtons({
+    hasLesson: Boolean(currentLesson),
+    hasObjects: objects.length > 0,
+    objectCount: objects.length,
+    isStarted,
+    isPaused,
+    isFinished,
+    isReplaying,
+    hasFrames: recordedFrames.length > 0,
+    hasChallenge: Boolean(activeChallenge)
+  });
+
+  renderBallSelector(objects, selectedBallIndex, currentLesson, handleSelectBall, false);
+  updateMultiBallStats(objects, selectedBallIndex, currentLesson, handleSelectBall);
+
+  updatePredictionCard({
+    predictMode,
+    prediction,
+    evaluation,
+    challenge: activeChallenge,
+    challengeResult,
+    isFinished,
+    isStarted,
+    solvedCount
+  });
+
+  const activeBall = getSelectedBall();
+  const displayTime = isReplaying && recordedFrames[replayIndex]
+    ? recordedFrames[replayIndex].time / 1000
+    : simTime;
+  const params = activeBall?.spawnParams ?? (currentLesson ? readLessonParams(currentLesson) : {});
+  const eqOpts = { isChallenge: Boolean(activeChallenge), isFinished };
+  activeEquationGuide = currentLesson
+    ? updateEquationPanel(currentLesson, activeEquationId, params, activeBall, displayTime, showFormulaGuide, eqOpts)
+    : null;
+
+  updateTelemetryReadout(activeBall, displayTime);
+  drawTelemetryChart(chartCanvas, recordedFrames, currentLesson, isReplaying ? replayIndex : -1, selectedBallIndex);
+}
+
+function renderScene() {
+  if (autoFit && objects.length > 0) {
+    fitAllObjects(false);
+  }
+  const ppm = getPpm();
+  drawEnvironment(ctx, cssWidth, cssHeight, ppm, panX, panY);
+  beginWorldClip(ctx, cssWidth, cssHeight);
+  drawEquationGuide(ctx, activeEquationGuide, cssWidth, cssHeight, ppm, panX, panY);
+  drawPredictionOverlay(ctx, prediction, evaluation, activeChallenge, cssHeight, ppm, challengeResult, panX, panY);
+
+  if (currentLesson) {
+    const showIndex = objects.length > 1;
+    const showLabel = objects.length === 1;
+    for (const obj of objects) {
+      drawTrail(ctx, obj, cssHeight, currentLesson, ppm, panX, panY);
+    }
+    objects.forEach((obj, idx) => {
+      drawPhysicsObject(ctx, obj, cssHeight, currentLesson, ppm, {
+        panX,
+        panY,
+        showIndex,
+        showLabel,
+        isSelected: idx === selectedBallIndex
+      });
+    });
+  }
+  endWorldClip(ctx);
+}
+
+let coastStartTime = null;
+
+function shouldAutoFinish() {
+  if (objects.length === 0 || simTime < 0.4) {
+    coastStartTime = null;
+    return false;
+  }
+
+  if (currentLesson === "kinematics" || currentLesson === "forces") {
+    if (simTime >= 15.0) return true;
+    const allOnGround = objects.every((o) => o.y - o.radius <= 0.02 && Math.abs(o.vy) < 0.15);
+    if (allOnGround) {
+      if (coastStartTime === null) coastStartTime = simTime;
+      if (simTime - coastStartTime >= 2.5) return true;
+    } else {
+      coastStartTime = null;
+    }
+    return false;
+  }
+
+  if (simTime >= 30.0) return true;
+  if (currentLesson === "friction" || currentLesson === "freefall" || currentLesson === "workEnergy") {
+    return objects.every((o) => o.restingOnGround && Math.abs(o.vx) < 0.02 && Math.abs(o.vy) < 0.02);
+  }
+  return false;
+}
+
+function tick(now) {
+  const frameDt = Math.min((now - lastTimestamp) / 1000, 0.05);
+  lastTimestamp = now;
+
+  if (isStarted && !isPaused && !isFinished && currentLesson) {
+    const params = readLessonParams(currentLesson);
+    accumulator += frameDt;
+    while (accumulator >= FIXED_DT) {
+      simTime += FIXED_DT;
+      stepPhysics(objects, currentLesson, FIXED_DT, simTime, params);
+      accumulator -= FIXED_DT;
+    }
+
+    recordSnapshot();
+    const activeBall = getSelectedBall();
+    const eqParams = activeBall?.spawnParams ?? params;
+    activeEquationGuide = updateEquationPanel(
+      currentLesson,
+      activeEquationId,
+      eqParams,
+      activeBall,
+      simTime,
+      showFormulaGuide,
+      { isChallenge: Boolean(activeChallenge), isFinished }
+    );
+    renderScene();
+    updateTelemetryReadout(activeBall, simTime);
+    updateMultiBallStats(objects, selectedBallIndex, currentLesson, handleSelectBall);
+    drawTelemetryChart(chartCanvas, recordedFrames, currentLesson, -1, selectedBallIndex);
+
+    if (shouldAutoFinish()) {
+      finishSimulation();
+    }
+  } else if (isReplaying && !isPaused && recordedFrames.length > 0) {
+    replayElapsedMs += frameDt * 1000 * replaySpeed;
+    while (
+      replayIndex < recordedFrames.length - 1 &&
+      recordedFrames[replayIndex + 1].time <= replayElapsedMs
+    ) {
+      replayIndex++;
+    }
+
+    const frame = recordedFrames[replayIndex];
+    objects = cloneObjectsForSnapshot(frame.objects);
+
+    const slider = document.getElementById("replaySlider");
+    if (slider) slider.value = String(replayIndex);
+
+    const activeBall = getSelectedBall();
+    const params = activeBall?.spawnParams ?? (currentLesson ? readLessonParams(currentLesson) : {});
+    activeEquationGuide = updateEquationPanel(
+      currentLesson,
+      activeEquationId,
+      params,
+      activeBall,
+      frame.time / 1000,
+      showFormulaGuide,
+      { isChallenge: Boolean(activeChallenge), isFinished }
+    );
+    renderScene();
+    updateTelemetryReadout(activeBall, frame.time / 1000);
+    updateMultiBallStats(objects, selectedBallIndex, currentLesson, handleSelectBall);
+    drawTelemetryChart(chartCanvas, recordedFrames, currentLesson, replayIndex, selectedBallIndex);
+
+    if (replayIndex >= recordedFrames.length - 1) {
+      isReplaying = false;
+      isPaused = false;
+      updateUIState();
+    }
+  }
+
+  requestAnimationFrame(tick);
+}
+
+function downloadJson() {
+  if (recordedFrames.length === 0) return;
+  triggerDownload(
+    new Blob([JSON.stringify(recordedFrames, null, 2)], { type: "application/json" }),
+    `${currentLesson || "sim"}-replay.json`
+  );
+}
+
+function downloadCsv() {
+  if (recordedFrames.length === 0) return;
+  const header = "time_s,x_m,height_m,vx_ms,vy_ms,speed_ms,pe_j,ke_j,total_e_j,energy_lost_j";
+  const rows = recordedFrames.map((f) => {
+    const t = computeTelemetry(f.objects[0]);
+    return [
+      (f.time / 1000).toFixed(3),
+      t.x.toFixed(4),
+      t.height.toFixed(4),
+      t.vx.toFixed(4),
+      t.vy.toFixed(4),
+      t.speed.toFixed(4),
+      t.pe.toFixed(4),
+      t.ke.toFixed(4),
+      t.totalE.toFixed(4),
+      t.energyLost.toFixed(4)
+    ].join(",");
+  });
+  triggerDownload(new Blob([[header, ...rows].join("\n")], { type: "text/csv" }), `${currentLesson || "sim"}-telemetry.csv`);
+}
+
+function downloadWebm() {
+  if (recordedFrames.length === 0 || !canvas.captureStream) return;
   const stream = canvas.captureStream(60);
   const recorder = new MediaRecorder(stream, { mimeType: "video/webm" });
   const chunks = [];
-  let hasRenderedLastFrame = false;
 
-  recorder.ondataavailable = e => {
+  recorder.ondataavailable = (e) => {
     if (e.data.size > 0) chunks.push(e.data);
   };
-
   recorder.onstop = () => {
-    console.log("Recording stopped");
-    const blob = new Blob(chunks, { type: "video/webm" });
-    const url = URL.createObjectURL(blob);
-
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "replay.webm";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    triggerDownload(new Blob(chunks, { type: "video/webm" }), `${currentLesson || "sim"}-replay.webm`);
   };
 
-  let index = 0;
-  let startTime = null;
+  let idx = 0;
+  let startTs = null;
+  recorder.start();
 
-  function renderNextFrame(timestamp) {
-    if (!startTime) startTime = timestamp;
-    const elapsed = (timestamp - startTime) * playbackSpeed;
-
-    while (index < recordedFrames.length - 1 && recordedFrames[index + 1].time <= elapsed) {
-      index++;
+  const renderExportFrame = (ts) => {
+    if (!startTs) startTs = ts;
+    const elapsed = (ts - startTs) * replaySpeed;
+    while (idx < recordedFrames.length - 1 && recordedFrames[idx + 1].time <= elapsed) {
+      idx++;
     }
-
-    const frame = recordedFrames[index];
-    currentLesson = frame.lesson;
-    objects = frame.objects.map(o => ({ ...o }));
-
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    drawAllObjects();
-
-    if (index < recordedFrames.length - 1) {
-      requestAnimationFrame(renderNextFrame);
-    } else if (!hasRenderedLastFrame) {
-      hasRenderedLastFrame = true;
-      requestAnimationFrame(() => {
-        const lastFrame = recordedFrames[recordedFrames.length - 1];
-        currentLesson = lastFrame.lesson;
-        objects = lastFrame.objects.map(o => ({ ...o }));
-
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        drawAllObjects();
-
-        setTimeout(() => recorder.stop(), 100);
-      });
+    objects = cloneObjectsForSnapshot(recordedFrames[idx].objects);
+    renderScene();
+    if (idx < recordedFrames.length - 1) {
+      requestAnimationFrame(renderExportFrame);
+    } else {
+      setTimeout(() => recorder.stop(), 120);
     }
-  }
-
-  setTimeout(() => {
-    recorder.start();
-    console.log("Recording started");
-    requestAnimationFrame(renderNextFrame);
-  }, 100);
+  };
+  requestAnimationFrame(renderExportFrame);
 }
 
-function drawAllObjects() {
-  if (!objects) return;
-
-  if (!currentLesson) {
-    console.warn("Missing lesson in frame");
-  }
-  switch (currentLesson) {
-    case "freefall":
-      objects.forEach(obj => {
-        drawObject(ctx, obj, PixelPerMeter, canvas);
-        drawVelocityArrow(ctx, obj, PixelPerMeter, RulerStartX);
-      });
-      break;
-    case "kinematics":
-      objects.forEach(obj => {
-        drawKinematicsObject(ctx, obj, PixelPerMeter, RulerStartX);
-        drawVelocityArrow(ctx, obj, PixelPerMeter, RulerStartX);
-      });
-      break;
-    case "forces":
-      objects.forEach(obj => {
-        drawForcesObject(ctx, obj, PixelPerMeter, RulerStartX);
-        drawVelocityArrow(ctx, obj, PixelPerMeter, RulerStartX)
-      });
-      break;
-    case "friction":
-      objects.forEach(obj => {
-        drawFrictionObject(ctx, obj, PixelPerMeter, RulerStartX);
-        drawVelocityArrow(ctx, obj, PixelPerMeter, RulerStartX);
-      });
-      break;
-    case "workEnergy":
-      objects.forEach(obj => {
-        drawWorkEnergyObject(ctx, obj, PixelPerMeter, canvas);
-        drawVelocityArrow(ctx, obj, PixelPerMeter, RulerStartX);
-      });
-      break;
-  }
-
-  drawRuler(ctx, canvas, PixelPerMeter, RulerStartX);
+function triggerDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
+document.querySelectorAll("#nav button").forEach((btn) => {
+  btn.addEventListener("click", () => switchLesson(btn.dataset.lesson));
+});
 
-// Initialize canvas size
-function update() {
-  const now = performance.now();
-  let deltaTime = (now - lastTime) / 1000;
-  lastTime = now;
-  deltaTime = Math.min(deltaTime, 0.05)
+canvas.addEventListener("pointerdown", handleCanvasPointerDown);
+window.addEventListener("pointermove", handleCanvasPointerMove);
+window.addEventListener("pointerup", handleCanvasPointerUp);
+canvas.addEventListener("wheel", (e) => {
+  if (!e.ctrlKey && !e.metaKey) return;
+  e.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+  setZoom(zoom * factor, e.clientX - rect.left);
+}, { passive: false });
 
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  drawRuler(ctx, canvas, PixelPerMeter, RulerStartX);
-
-  ctx.save();
-
-  const timerDisplay = document.getElementById("timerDisplay");
-  if (timerDisplay) {
-    if (isReplaying && recordedFrames[replayIndex]) {
-      const replayTime = recordedFrames[replayIndex].time / 1000;
-      timerDisplay.innerText = `${replayTime.toFixed(2)} s`;
-    } else if (isStarted && !isPaused && !isFinished && simulationStartTime !== null) {
-      const elapsed = (performance.now() - simulationStartTime) / 1000;
-      timerDisplay.innerText = `${elapsed.toFixed(2)} s`;
-    }
-  }
-
-  if (!currentLesson) {
-    ctx.restore();
+document.getElementById("zoomInBtn")?.addEventListener("click", () => setZoom(zoom * 1.25));
+document.getElementById("zoomOutBtn")?.addEventListener("click", () => setZoom(zoom / 1.25));
+document.getElementById("zoomResetBtn")?.addEventListener("click", () => {
+  autoFit = false;
+  panX = DEFAULT_PAN_X;
+  panY = 0;
+  setZoom(1, null, true);
+});
+document.getElementById("zoomFitBtn")?.addEventListener("click", () => {
+  autoFit = !autoFit;
+  if (autoFit) {
+    fitAllObjects(true);
   } else {
-    if (isReplaying) {
-      const frame = recordedFrames[replayIndex];
-      if (frame) {
-        objects = frame.objects.map(o => ({ ...o }));
-        for (const obj of objects) {
-          switch (currentLesson) {
-            case "freefall":
-              drawObject(ctx, obj, PixelPerMeter, canvas);
-              drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-              break;
-            case "kinematics":
-              drawKinematicsObject(ctx, obj, PixelPerMeter);
-              drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-              break;
-            case "forces":
-              drawForcesObject(ctx, obj, PixelPerMeter);
-              drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-              break;
-            case "friction":
-              drawFrictionObject(ctx, obj, PixelPerMeter);
-              drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-              break;
-            case "workEnergy":
-              drawWorkEnergyObject(ctx, obj, PixelPerMeter, canvas);
-              drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-              break;
-          }
-        }
-      }
-
-      ctx.restore();
-      requestAnimationFrame(update);
-      return;
-
-    } else if (!isPaused && !isFinished && isStarted) {
-      const gravity = parseFloat(document.getElementById("gravity")?.value || 9.8);
-      const restitution = parseFloat(document.getElementById("restitution")?.value || 0.8);
-      const friction = parseFloat(document.getElementById("friction")?.value || 0);
-
-      for (let o of objects) {
-        applyPhysics(o, {
-          gravity,
-          restitution,
-          canvasHeight: canvas.height,
-          deltaTime,
-          currentLesson,
-          friction,
-          PixelPerMeter: PixelPerMeter,
-          skipCollision: true
-        }, objects);
-      }
-
-      for (let o of objects) {
-        applyPhysics(o, {
-          currentLesson,
-          collisionOnly: true
-        }, objects);
-      }
-
-      if (!isPaused && isStarted && objects.some(o => o.vx !== 0 || o.vy !== 0 || o.ax !== 0 || o.ay !== 0)) {
-        const snapshot = {
-          time: performance.now() - recordingStartTime,
-          lesson: currentLesson,
-          objects: objects.map(o => ({
-            ...o,
-            x: o.x,
-            y: o.y,
-            vx: o.vx,
-            vy: o.vy,
-            ax: o.ax,
-            ay: o.ay
-          }))
-        };
-        recordedFrames.push(snapshot);
-      }
-    }
-
-    // Draw all objects
-    for (const obj of objects) {
-      switch (currentLesson) {
-        case "freefall":
-          drawObject(ctx, obj, PixelPerMeter, canvas);
-          drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-          break;
-        case "kinematics":
-          drawKinematicsObject(ctx, obj, PixelPerMeter);
-          drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-          break;
-        case "forces":
-          drawForcesObject(ctx, obj, PixelPerMeter);
-          drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-          break;
-        case "friction":
-          drawFrictionObject(ctx, obj, PixelPerMeter);
-          drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-          break;
-        case "workEnergy":
-          drawWorkEnergyObject(ctx, obj, PixelPerMeter, canvas);
-          drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-          break;
-      }
-    }
+    updateZoomButtonsUI();
   }
-
-  ctx.restore();
-  requestAnimationFrame(update);
-
-}
-
-
-
-function switchLesson(lesson) {
-  currentLesson = lesson;
-  localStorage.setItem("currentLesson", lesson);
-  resetSimulation();
-  updateLessonUI();
-
-  // Update active button
-  document.querySelectorAll('#nav button').forEach(btn => {
-    const isActive = btn.getAttribute('data-lesson') === lesson;
-    btn.classList.toggle('active', isActive);
-  });
-
-  requestAnimationFrame(update);
-}
-
-function updateLessonUI() {
-  const desc = document.getElementById("lesson-description");
-  const controls = document.getElementById("controls");
-  controls.innerHTML = ''; // Clear previous controls
-
-
-  if (currentLesson === "freefall") {
-    desc.innerHTML = "This lesson demonstrates the effect of gravity on objects. You can add objects to the canvas and see how they fall under the influence of gravity.";
-    controls.innerHTML = `
-          <div id="freefall-controls">
-            <button id="spawnBtn" onclick="spawnBallFreeFallWrapper()" class="button">Spawn Ball</button>
-            <button id="startBtn" onclick="toggleSimulationPause()" class="button">Start</button>
-            <button id="clearBtn" onclick="clearCanvas()" class="button">Clear</button>
-            <button onclick="finishSimulation()" class="button">Finish</button>
-            <button id="replayBtn" onclick="replaySimulation()" class="button">Replay</button>
-            <button onclick="resetSimulation()" class="button">Reset</button>
-            <br/><br/>
-            Gravity: <input id="gravity" type="number" value="9.8" step="0.1" style="width: 60px" />
-            Initial Velocity: <input id="initVel" type="number" value="0" step="0.5" style="width: 60px" />
-            <br/><br/>
-            Initial Height (Y): <input id="initHeight" type="number" value="10" step="1" style="width: 60px" />
-            Initial X Position: <input id="initX" type="number" value="0" step="1" style="width: 60px" />
-            Restitution (0-1): <input id="restitution" type="number" value="0.8" step="0.1" min="0" max="1" style="width: 60px" />
-            </div>
-        `;
-  }
-
-  if (currentLesson === "kinematics") {
-
-    desc.innerHTML = "This screen demonstrates velocity and acceleration without forces.";
-    controls.innerHTML = `
-          <div id="kinematics-controls">
-            <button id="spawnBtn" onclick="spawnBallKinematicsWrapper()" class="button">Spawn Ball</button>
-            <button id="startBtn" onclick="toggleSimulationPause()" class="button">Start</button>
-            <button id="clearBtn" onclick="clearCanvas()" class="button">Clear</button>
-            <button onclick="finishSimulation()" class="button">Finish</button>
-            <button id="replayBtn" onclick="replaySimulation()" class="button">Replay</button>
-            <button onclick="resetSimulation()" class="button">Reset</button>
-            <br/><br/>
-            Initial X Position: <input id="initX" type="number" value="0" step="0.5" style="width: 60px" />
-            Initial Y Position: <input id="initY" type="number" value="0" step="0.5" style="width: 60px" />
-            <br/><br/>
-            Initial Velocity X: <input id="initVelX" type="number" value="0" step="0.5" style="width: 60px" />
-            Initial Velocity Y: <input id="initVelY" type="number" value="0" step="0.5" style="width: 60px" />
-            Acceleration X: <input id="accelX" type="number" value="0" step="0.5" style="width: 60px" />
-            Acceleration Y: <input id="accelY" type="number" value="0" step="0.5" style="width: 60px" />
-            </div>
-        `;
-  }
-
-  if (currentLesson === "forces") {
-    desc.innerHTML = "This lesson demonstrates Newton's Second Law: how force, mass, and angle affect an object's acceleration and motion.";
-    controls.innerHTML = `
-          <div id="forces-controls">
-            <button id="spawnBtn" onclick="spawnBallForcesWrapper()" class="button">Spawn Ball</button>
-            <button id="startBtn" onclick="toggleSimulationPause()" class="button">Start</button>
-            <button id="clearBtn" onclick="clearCanvas()" class="button">Clear</button>
-            <button onclick="finishSimulation()" class="button">Finish</button>
-            <button id="replayBtn" onclick="replaySimulation()" class="button">Replay</button>
-            <button onclick="resetSimulation()" class="button">Reset</button>
-            <br/><br/>
-            Force: <input id="force" type="number" value="10" step="0.1" style="width: 60px" />
-            Mass: <input id="mass" type="number" value="1" step="0.1" min="0" style="width: 60px" />
-            Angle: <input id="angle" type="number" value="0" step="1" style="width: 60px" />
-            <br/><br/>
-            Initial Velocity X: <input id="initVelX" type="number" value="0" step="0.1" style="width: 60px" />
-            Initial Velocity Y: <input id="initVelY" type="number" value="0" step="0.1" style="width: 60px" />
-            Initial X Position: <input id="initX" type="number" value="0" step="0.5" style="width: 60px" />
-            Initial Y Position: <input id="initY" type="number" value="0" step="0.5" style="width: 60px" />
-            <br/><br/>
-            <div class="center-checkbox">
-            <label for="useGravity"><input type="checkbox" id="useGravity" checked /> Use Gravity</label>
-            </div>
-          </div>
-          `;
-  }
-
-  if (currentLesson === "friction") {
-    desc.innerHTML = "This lesson demonstrates the effect of friction on objects. You can add objects and apply forces to see how they move with friction.";
-    controls.innerHTML = `
-          <div id="friction-controls">
-            <button id="spawnBtn" onclick="spawnBallFrictionWrapper()" class="button">Spawn Ball</button>
-            <button id="startBtn" onclick="toggleSimulationPause()" class="button">Start</button>
-            <button id="clearBtn" onclick="clearCanvas()" class="button">Clear</button>
-            <button onclick="finishSimulation()" class="button">Finish</button>
-            <button id="replayBtn" onclick="replaySimulation()" class="button">Replay</button>
-            <button onclick="resetSimulation()" class="button">Reset</button>
-            <br/><br/>
-            Mass: <input id="mass" type="number" value="1" step="0.1" style="width: 60px" />
-            Friction Coefficient: <input id="friction" type="number" value="0.5" step="0.01" min="0" max="1" style="width: 60px" />
-            <br/><br/>
-            Initial Velocity X: <input id="initVelX" type="number" value="0" step="0.1" style="width: 60px" />
-            Initial Velocity Y: <input id="initVelY" type="number" value="0" step="0.1" style="width: 60px" />
-            Initial X Position: <input id="initX" type="number" value="0" step="0.5" style="width: 60px" />
-            Initial Y Position: <input id="initY" type="number" value="0" step="0.5" style="width: 60px" />
-            Gravity: <input id="gravity" type="number" value="9.8" step="0.1" style="width: 60px" />
-          </div>
-        `;
-  }
-
-  if (currentLesson === "workEnergy") {
-    desc.innerHTML = "This lesson demonstrates the transformation between potential and kinetic energy as a ball bounces under gravity.";
-    controls.innerHTML = `
-          <div id="work-energy-controls">
-          <button id="spawnBtn" onclick="spawnBallWorkEnergyWrapper()" class="button">Spawn Ball</button>
-          <button id="startBtn" onclick="toggleSimulationPause()" class="button">Start</button>
-          <button id="clearBtn" onclick="clearCanvas()" class="button">Clear</button>
-          <button onclick="finishSimulation()" class="button">Finish</button>
-          <button id="replayBtn" onclick="replaySimulation()" class="button">Replay</button>
-          <button onclick="resetSimulation()" class="button">Reset</button>
-          <br/><br/>
-          Mass: <input id="mass" type="number" value="1" step="0.1" style="width: 60px" />
-          Gravity: <input id="gravity" type="number" value="9.8" step="0.1" style="width: 60px" />
-          Initial X Position: <input id="initX" type="number" value="0" step="1" style="width: 60px" />
-          Initial Height (Y): <input id="initHeight" type="number" value="10" step="1" style="width: 60px" />
-          <br/><br/>
-          Restitution: <input id="restitution" type="number" value="0.8" step="0.1" style="width: 60px" />
-          Initial Velocity X: <input id="initVelX" type="number" value="0" step="0.5" style="width: 60px" />
-          Initial Velocity Y: <input id="initVelY" type="number" value="0" step="0.5" style="width: 60px" />
-          </div>
-          `;
-  }
-
-  const replayBtn = document.getElementById("replayBtn");
-  if (replayBtn) {
-    replayBtn.disabled = true;
-    replayBtn.classList.add("opacity-50", "cursor-not-allowed");
-  }
-
-  window.spawnBallFreeFallWrapper = spawnBallFreeFallWrapper;
-  window.spawnBallKinematicsWrapper = spawnBallKinematicsWrapper;
-  window.spawnBallForcesWrapper = spawnBallForcesWrapper;
-  window.spawnBallFrictionWrapper = spawnBallFrictionWrapper;
-  window.spawnBallWorkEnergyWrapper = spawnBallWorkEnergyWrapper;
-
-  window.clearCanvas = clearCanvas;
-  window.switchLesson = switchLesson;
-  window.togglePause = togglePause;
-
-  window.toggleSimulationPause = toggleSimulationPause;
-  window.finishSimulation = finishSimulation;
-  window.replaySimulation = replaySimulation;
-  window.resetSimulation = resetSimulation;
-  window.downloadReplay = downloadReplay;
-  window.downloadReplayAsVideo = downloadReplayAsVideo;
-
-}
-
-
-document.querySelectorAll('#nav button').forEach(btn => {
-  btn.addEventListener('click', () => {
-    const lesson = btn.getAttribute('data-lesson');
-    switchLesson(lesson);
-  });
+});
+document.getElementById("startBtn")?.addEventListener("click", toggleStartPause);
+document.getElementById("finishBtn")?.addEventListener("click", finishSimulation);
+document.getElementById("replayBtn")?.addEventListener("click", startReplay);
+document.getElementById("resetBtn")?.addEventListener("click", () => {
+  isStarted = false;
+  isReplaying = false;
+  isPaused = false;
+  isFinished = true; // triggers restoring initialObjects (multi-ball safe)
+  handleParamChange();
 });
 
-const slider = document.getElementById("replaySlider");
+document.getElementById("predictModeToggle")?.addEventListener("change", (e) => {
+  predictMode = e.target.checked;
+  if (!predictMode) prediction = null;
+  updateUIState();
+  renderScene();
+});
 
-slider.addEventListener("input", (e) => {
-  if (recordedFrames.length > 0) {
-    isReplaying = false;
-    isPaused = true;
+document.getElementById("clearPinBtn")?.addEventListener("click", () => {
+  prediction = null;
+  evaluation = null;
+  updateUIState();
+  renderScene();
+});
 
-    const index = parseInt(e.target.value, 10);
-    replayIndex = index;
-    objects = recordedFrames[replayIndex].objects.map(o => ({ ...o }));
+document.getElementById("replaySpeed")?.addEventListener("change", (e) => {
+  replaySpeed = parseFloat(e.target.value) || 1;
+});
 
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    drawRuler(ctx, canvas, PixelPerMeter, RulerStartX);
+document.getElementById("replaySlider")?.addEventListener("input", (e) => {
+  if (recordedFrames.length === 0) return;
+  const idx = parseInt(e.target.value, 10);
+  if (Number.isNaN(idx) || idx < 0 || idx >= recordedFrames.length) return;
 
-    for (const obj of objects) {
-      switch (currentLesson) {
-        case "freefall":
-          drawObject(ctx, obj, PixelPerMeter, canvas);
-          drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-          break;
-        case "kinematics":
-          drawKinematicsObject(ctx, obj, PixelPerMeter);
-          drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-          break;
-        case "forces":
-          drawForcesObject(ctx, obj, PixelPerMeter);
-          drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-          break;
-        case "friction":
-          drawFrictionObject(ctx, obj, PixelPerMeter);
-          drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-          break;
-        case "workEnergy":
-          drawWorkEnergyObject(ctx, obj, PixelPerMeter, canvas);
-          drawVelocityArrow(ctx, obj, PixelPerMeter, 0.5);
-          break;
-      }
-    }
+  isStarted = false;
+  isReplaying = true;
+  isPaused = true;
+  replayIndex = idx;
+  replayElapsedMs = recordedFrames[idx].time;
+  objects = cloneObjectsForSnapshot(recordedFrames[idx].objects);
+  renderScene();
+  updateUIState();
+});
+
+document.getElementById("showFormulaGuideToggle")?.addEventListener("change", (e) => {
+  showFormulaGuide = e.target.checked;
+  updateUIState();
+  renderScene();
+});
+
+document.getElementById("exportJsonBtn")?.addEventListener("click", downloadJson);
+document.getElementById("exportCsvBtn")?.addEventListener("click", downloadCsv);
+document.getElementById("exportWebmBtn")?.addEventListener("click", downloadWebm);
+
+const helpModal = document.getElementById("helpModal");
+document.getElementById("helpBtn")?.addEventListener("click", () => {
+  helpModal?.showModal();
+  helpModal?.focus();
+});
+document.getElementById("closeHelpBtn")?.addEventListener("click", () => helpModal?.close());
+helpModal?.addEventListener("click", (e) => {
+  if (e.target === helpModal) helpModal.close();
+});
+
+const MOON_PATH = '<path d="M13.5 10.2A5.5 5.5 0 0 1 5.8 2.5a5.5 5.5 0 1 0 7.7 7.7z"/>';
+const SUN_PATH = '<circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/>';
+
+function applyTheme(theme) {
+  const isDark = theme === "dark";
+  document.documentElement.dataset.theme = isDark ? "dark" : "light";
+  localStorage.setItem("theme", isDark ? "dark" : "light");
+
+  const labelEl = document.getElementById("themeBtnLabel");
+  const iconEl = document.getElementById("themeIcon");
+  if (labelEl) labelEl.textContent = isDark ? "Light" : "Dark";
+  if (iconEl) iconEl.innerHTML = isDark ? SUN_PATH : MOON_PATH;
+
+  renderScene();
+  drawTelemetryChart(chartCanvas, recordedFrames, currentLesson, isReplaying ? replayIndex : -1, selectedBallIndex);
+}
+
+document.getElementById("themeBtn")?.addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  applyTheme(next);
+});
+
+window.addEventListener("keydown", (e) => {
+  if (helpModal?.open) return;
+  const tag = document.activeElement?.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+  if (e.code === "Space") {
+    e.preventDefault();
+    toggleStartPause();
+  } else if (e.key === "r" || e.key === "R") {
+    document.getElementById("resetBtn")?.click();
+  } else if (e.key === "f" || e.key === "F") {
+    document.getElementById("zoomFitBtn")?.click();
   }
 });
 
+const navEl = document.getElementById("nav");
+const navLeftBtn = document.getElementById("navLeftBtn");
+const navRightBtn = document.getElementById("navRightBtn");
 
-const desc = document.getElementById("lesson-description");
-desc.innerHTML = "<em>Click a lesson button to start!</em>";
+function updateNavScrollHints() {
+  if (!navEl) return;
+  const maxScroll = navEl.scrollWidth - navEl.clientWidth;
+  if (navLeftBtn) navLeftBtn.classList.toggle("hidden", navEl.scrollLeft <= 4);
+  if (navRightBtn) navRightBtn.classList.toggle("hidden", maxScroll <= 4 || navEl.scrollLeft >= maxScroll - 4);
+}
 
+navEl?.addEventListener("scroll", updateNavScrollHints);
+window.addEventListener("resize", updateNavScrollHints);
+navLeftBtn?.addEventListener("click", () => navEl?.scrollBy({ left: -150, behavior: "smooth" }));
+navRightBtn?.addEventListener("click", () => navEl?.scrollBy({ left: 150, behavior: "smooth" }));
 
+applyTheme(localStorage.getItem("theme") === "dark" ? "dark" : "light");
+updateNavScrollHints();
 
-update();
+resizeCanvas();
+const savedLesson = localStorage.getItem("currentLesson");
+switchLesson(LESSON_CONFIG[savedLesson] ? savedLesson : "freefall");
+requestAnimationFrame(tick);

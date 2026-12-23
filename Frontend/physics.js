@@ -1,391 +1,374 @@
-export function applyPhysics(obj, options = {}, allObjects = []) {
-    const {
-        gravity = 9.8,
-        restitution = 0.8,
-        canvasHeight = 600,
-        deltaTime = 1 / 60,
-        currentLesson = null,
-        friction = 0,
-        skipCollision = false,
-        collisionOnly = false,
-        PixelPerMeter = 20
-    } = options;
+export const PIXELS_PER_METER = 20;
+export const FIXED_DT = 1 / 120;
+export const DEFAULT_RADIUS_M = 0.75;
 
-    const scaledGravity = (obj.gravity ?? gravity) * PixelPerMeter;
+/**
+ * Computes instantaneous acceleration (ax, ay) in m/s^2 for an object in SI units.
+ * Coordinate convention: +x is right, +y is up (y = 0 is ground).
+ */
+export function computeAcceleration(obj, lesson, defaults = {}) {
+  const gravity = obj.gravity ?? defaults.gravity ?? 9.8;
+  const friction = obj.friction ?? defaults.friction ?? 0.5;
+  const mass = Math.max(obj.mass ?? 1, 0.001);
 
-    // Only apply motion (Stage 1)
-    if (skipCollision) {
-        // Gravity (not for kinematics)
-        if (currentLesson !== "kinematics" && currentLesson !== "forces" && !obj.restingOn) {
-            if (!obj.restingOn) {
-                obj.vy += scaledGravity * deltaTime;
-            }
-        }
+  let ax = 0;
+  let ay = 0;
 
-        // Freefall logic
-        if (currentLesson === "freefall") {
-            obj.vx = 0;
-        }
-
-        // Kinematics logic
-        if (currentLesson === "kinematics") {
-            obj.vx += (obj.accelX ?? 0) * deltaTime;
-            obj.vy += (obj.accelY ?? 0) * deltaTime;
-        }
-
-        //Forces logic
-        if (currentLesson === "forces") {
-            const { ax, ay } = getAccelerationFromForce(obj);
-
-            obj.vx += ax * deltaTime;
-            obj.vy += ay * deltaTime;
-
-            if (obj.useGravity === true) {
-                obj.vy += gravity * PixelPerMeter * deltaTime;
-
-                const radiusOrHalfHeight = obj.radius || obj.h / 2;
-                const bottom = obj.y + radiusOrHalfHeight;
-
-                if (bottom > canvasHeight) {
-                    obj.y = canvasHeight - radiusOrHalfHeight;
-                    obj.vy *= -(obj.restitution ?? restitution);
-
-                    if (Math.abs(obj.vy) < 0.2) {
-                        obj.vy = 0;
-                    }
-                }
-            }
-        }
-
-        // Friction logic
-        if (currentLesson === "friction") {
-            const gravityVal = obj.gravity ?? gravity;
-            const mu = obj.friction ?? friction;
-            const mass = obj.mass ?? 1;
-
-            const radiusOrHalfHeight = obj.radius || obj.h / 2;
-            const bottom = obj.y + radiusOrHalfHeight;
-
-            if (bottom >= canvasHeight - 1) {
-                obj.isOnGround = true;
-            }
-
-            if (obj.isOnGround) {
-                const normalForce = mass * gravityVal;
-                const frictionForce = mu * normalForce;
-                const frictionAccel = frictionForce / mass;
-
-                if (Math.abs(obj.vx) < frictionAccel * deltaTime) {
-                    obj.vx = 0;
-                } else {
-                    obj.vx -= Math.sign(obj.vx) * frictionAccel * deltaTime;
-                }
-            }
-
-            if (obj.vy !== 0) {
-                obj.vy += gravityVal * PixelPerMeter * deltaTime;
-            }
-        }
-
-        // Work-Energy logic
-        if (currentLesson === "workEnergy") {
-            if (!obj.restingOn) {
-                obj.vy += scaledGravity * deltaTime;
-            }
-        }
-
-        // Position update
-        obj.x += obj.vx * deltaTime;
-        obj.y += obj.vy * deltaTime;
-
-        // Floor collision
-        if (!["kinematics", "forces"].includes(currentLesson)) {
-            const radiusOrHalfHeight = obj.radius || obj.h / 2;
-            const bottom = obj.y + radiusOrHalfHeight;
-
-            if (bottom > canvasHeight) {
-                obj.y = canvasHeight - radiusOrHalfHeight;
-                obj.vy *= -(obj.restitution ?? restitution);
-
-                if (Math.abs(obj.vy) < 0.2) {
-                    obj.vy = 0;
-                }
-            }
-        }
-
-        return;
+  switch (lesson) {
+    case "freefall":
+    case "workEnergy": {
+      if (!obj.restingOnGround) {
+        ay = -gravity;
+      }
+      break;
     }
 
-    // Only apply collisions (Stage 2)
-    if (collisionOnly && obj.radius && !["kinematics", "forces"].includes(currentLesson)) {
-        handleGroundCollision(obj, canvasHeight, restitution);
-        handleCircleCollisions(obj, allObjects, { restitution });
+    case "kinematics": {
+      ax = obj.accelX ?? 0;
+      ay = obj.accelY ?? 0;
+      break;
     }
 
-    updateRestingStatus(obj);
+    case "forces": {
+      const force = obj.force ?? 0;
+      const angleRad = ((obj.angleDeg ?? 0) * Math.PI) / 180;
+      ax = (force * Math.cos(angleRad)) / mass;
+      ay = (force * Math.sin(angleRad)) / mass;
+      if (obj.useGravity !== false) {
+        ay -= gravity;
+      }
+      if (obj.restingOnGround && ay < 0) {
+        ay = 0;
+      }
+      break;
+    }
+
+    case "friction": {
+      const onGround = obj.y - obj.radius <= 0.005 && Math.abs(obj.vy) < 0.05;
+      if (!onGround) {
+        ay = -gravity;
+      } else if (Math.abs(obj.vx) > 1e-4) {
+        const frictionAccel = friction * gravity;
+        ax = -Math.sign(obj.vx) * frictionAccel;
+      }
+      break;
+    }
+
+    default:
+      break;
+  }
+
+  return { ax, ay };
 }
 
-function handleGroundCollision(obj, canvasHeight, restitution = 0.8) {
-    const radius = obj.radius || obj.h / 2;
-    const bottom = obj.y + radius;
+/**
+ * Creates a standardized physics object in SI units (meters, m/s, kg).
+ */
+export function createPhysicsObject(lesson, params = {}) {
+  const radius = params.radius ?? DEFAULT_RADIUS_M;
+  const x = Math.max(0, Number(params.initX ?? 0));
+  const rawY = Number(params.initHeight ?? params.initY ?? 2.5);
+  const y = Math.max(radius, rawY + radius);
 
-    if (bottom >= canvasHeight) {
-        obj.y = canvasHeight - radius;
+  const base = {
+    id: params.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    x,
+    y,
+    vx: 0,
+    vy: 0,
+    ax: 0,
+    ay: 0,
+    radius,
+    mass: Math.max(0.1, Number(params.mass ?? 1)),
+    gravity: Number(params.gravity ?? 9.8),
+    restitution: clamp(Number(params.restitution ?? 0.8), 0, 1),
+    friction: Math.max(0, Number(params.friction ?? 0.5)),
+    force: Number(params.force ?? 10),
+    angleDeg: Number(params.angle ?? 0),
+    useGravity: params.useGravity !== undefined ? Boolean(params.useGravity) : true,
+    accelX: Number(params.accelX ?? 0),
+    accelY: Number(params.accelY ?? 0),
+    restingOnGround: false,
+    energyLost: 0,
+    maxHeightY: y - radius,
+    postImpactMaxY: 0,
+    firstImpactX: null,
+    firstImpactTime: null,
+    trail: [{ t: 0, x, y, vx: 0, vy: 0 }]
+  };
 
-        if (Math.abs(obj.vy) < 0.5) {
-            obj.vy = 0;
-            obj.restingOn = { ground: true };
-        } else {
-            obj.vy *= -(obj.restitution ?? restitution);
+  if (lesson === "freefall") {
+    base.vx = 0;
+    base.vy = Number(params.initVel ?? 0);
+  } else {
+    base.vx = Number(params.initVelX ?? 0);
+    base.vy = Number(params.initVelY ?? 0);
+  }
+
+  base.trail[0].vx = base.vx;
+  base.trail[0].vy = base.vy;
+
+  const initialAcc = computeAcceleration(base, lesson);
+  base.ax = initialAcc.ax;
+  base.ay = initialAcc.ay;
+  return base;
+}
+
+/**
+ * Advances all objects by `dt` seconds using Velocity Verlet integration
+ * and resolves ground & circle-circle collisions.
+ */
+export function stepPhysics(objects, lesson, dt, simTime = 0, defaults = {}) {
+  for (const obj of objects) {
+    if (lesson === "freefall") {
+      obj.vx = 0;
+    }
+
+    const { ax: ax0, ay: ay0 } = computeAcceleration(obj, lesson, defaults);
+
+    if (lesson === "friction") {
+      const onGround = obj.y - obj.radius <= 0.005 && Math.abs(obj.vy) < 0.05;
+      if (onGround && Math.abs(obj.vx) > 0) {
+        const frictionAccel = (obj.friction ?? defaults.friction ?? 0.5) * (obj.gravity ?? defaults.gravity ?? 9.8);
+        if (Math.abs(obj.vx) <= frictionAccel * dt) {
+          obj.energyLost += 0.5 * obj.mass * obj.vx * obj.vx;
+          obj.vx = 0;
+          obj.ax = 0;
         }
-
-        return true;
+      }
     }
 
-    return false;
-}
+    const prevVx = obj.vx;
 
-function updateRestingStatus(obj) {
-    if (!obj.restingOn) return;
+    // Position update (Velocity Verlet)
+    obj.x += obj.vx * dt + 0.5 * ax0 * dt * dt;
+    obj.y += obj.vy * dt + 0.5 * ay0 * dt * dt;
 
-    const yGap = Math.abs(obj.y - obj.restingOn.y);
-    const targetGap = (obj.radius ?? obj.h / 2) + (obj.restingOn.radius ?? obj.restingOn.h / 2);
+    // Predicted velocity at t + dt
+    const nextAcc = computeAcceleration(obj, lesson, defaults);
+    obj.vx += 0.5 * (ax0 + nextAcc.ax) * dt;
+    obj.vy += 0.5 * (ay0 + nextAcc.ay) * dt;
+    obj.ax = nextAcc.ax;
+    obj.ay = nextAcc.ay;
 
-    if (yGap > targetGap + 1) {
-        obj.restingOn = null;
+    // Track kinetic energy lost to friction
+    if (lesson === "friction" && ax0 !== 0 && Math.sign(prevVx) === Math.sign(obj.vx)) {
+      const dKE = 0.5 * obj.mass * (prevVx * prevVx - obj.vx * obj.vx);
+      if (dKE > 0) obj.energyLost += dKE;
     }
 
-}
-
-function handleCircleCollisions(obj, allObjects, options = {}) {
-    const restitution = options.restitution ?? 0.8;
-    const skipIfOnGround = options.skipIfOnGround ?? false;
-
-    for (const other of allObjects) {
-        if (obj === other || !other.radius) continue;
-
-        const dx = other.x - obj.x;
-        const dy = other.y - obj.y;
-        const distance = Math.sqrt(dx * dx + dy * dy);
-        const minDist = (obj.radius ?? obj.h / 2) + (other.radius ?? other.h / 2);
-
-        if (distance < minDist) {
-            const overlap = minDist - distance;
-            const nx = dx / distance;
-            const ny = dy / distance;
-
-            obj.x -= nx * overlap / 2;
-            obj.y -= ny * overlap / 2;
-            other.x += nx * overlap / 2;
-            other.y += ny * overlap / 2;
-
-            const rvx = other.vx - obj.vx;
-            const rvy = other.vy - obj.vy;
-            const relVel = rvx * nx + rvy * ny;
-
-            if (relVel > 0) continue;
-
-            const bounce = Math.min(obj.restitution ?? restitution, other.restitution ?? restitution);
-            const impulse = -(1 + bounce) * relVel / 2;
-
-            // 🛑 Skip vertical bounce if this obj already bounced on the ground
-            if (skipIfOnGround && Math.abs(ny) > 0.8) continue;
-
-            obj.vx -= impulse * nx;
-            obj.vy -= impulse * ny;
-            other.vx += impulse * nx;
-            other.vy += impulse * ny;
-        }
+    // Track peak height (bottom clearance above ground)
+    const clearance = Math.max(0, obj.y - obj.radius);
+    if (clearance > (obj.maxHeightY ?? 0)) {
+      obj.maxHeightY = clearance;
     }
-}
-
-
-
-export function spawnBallFreeFall(canvas, PixelPerMeter, RulerStartX, objects, x = null, y = null, vx = null, vy = null) {
-    const velInput = document.getElementById("initVel");
-    const heightInput = document.getElementById("initHeight");
-    const initXInput = document.getElementById("initX");
-    const gravityInput = document.getElementById("gravity");
-    const restitutionInput = document.getElementById("restitution");
-
-    const radius = 20;
-
-    const gravityVal = gravityInput ? parseFloat(gravityInput.value) : 9.8;
-    const restitutionVal = restitutionInput ? parseFloat(restitutionInput.value) : 0.8;
-
-    vx = vx !== null ? vx : 0;
-    vy = vy !== null ? vy : (velInput ? parseFloat(velInput.value) : 0);
-
-    const heightMeters = heightInput ? parseFloat(heightInput.value) : 2.5;
-    y = y !== null ? y : canvas.height - (heightMeters * PixelPerMeter) - radius;
-    y = Math.max(0, Math.min(canvas.height - 20, y)); // clamp to canvas bounds 
-
-    const xMeters = initXInput ? parseFloat(initXInput.value) : 0;
-    x = x !== null ? x : RulerStartX + (xMeters * PixelPerMeter);
-    x = Math.max(20, Math.min(canvas.width - 20, x)); // clamp to canvas bounds
-
-    objects.push({ x, y, vx, vy, radius, gravity: gravityVal, restitution: restitutionVal });
-}
-
-export function spawnBallKinematics(canvas, PixelPerMeter, RulerStartX, objects, x = null, y = null, vx = null, vy = null,
-    accelX = null, accelY = null) {
-
-    const initXInput = document.getElementById("initX");
-    const initYInput = document.getElementById("initY");
-    const initVelXInput = document.getElementById("initVelX");
-    const initVelYInput = document.getElementById("initVelY");
-    const accelXInput = document.getElementById("accelX");
-    const accelYInput = document.getElementById("accelY");
-
-    const radius = 20;
-
-    vx = vx !== null ? vx : (initVelXInput ? parseFloat(initVelXInput.value) * PixelPerMeter : 0);
-    vy = vy !== null ? vy : (initVelYInput ? -parseFloat(initVelYInput.value) * PixelPerMeter : 0);
-    accelX = accelX !== null ? accelX : (accelXInput ? parseFloat(accelXInput.value) * PixelPerMeter : 0);
-    accelY = accelY !== null ? accelY : (accelYInput ? -parseFloat(accelYInput.value) * PixelPerMeter : 0);
-
-    const initXMeters = initXInput ? parseFloat(initXInput.value) : 0;
-    x = x !== null ? x : RulerStartX + (initXMeters * PixelPerMeter);
-    x = Math.max(radius, Math.min(canvas.width - radius, x));
-
-    const initYMeters = initYInput ? parseFloat(initYInput.value) : 2.5;
-    y = y !== null ? y : canvas.height - (initYMeters * PixelPerMeter) - radius;
-    y = Math.min(canvas.height - radius, Math.max(radius, y));
-
-    objects.push({ x, y, vx, vy, radius, accelX, accelY });
-}
-
-export function spawnBallForces(canvas, PixelPerMeter, RulerStartX, objects, x = null, y = null, vx = null, vy = null,
-    force = null, mass = null, angle = null, useGravity = null) {
-    const forceInput = document.getElementById("force");
-    const massInput = document.getElementById("mass");
-    const angleInput = document.getElementById("angle");
-
-    const initVelXInput = document.getElementById("initVelX");
-    const initVelYInput = document.getElementById("initVelY");
-    const initXInput = document.getElementById("initX");
-    const initYInput = document.getElementById("initY");
-    const useGravityInput = document.getElementById("useGravity");
-
-    const radius = 20;
-
-    vx = vx !== null ? vx : (initVelXInput ? parseFloat(initVelXInput.value) * PixelPerMeter : 0);
-    vy = vy !== null ? vy : (initVelYInput ? -parseFloat(initVelYInput.value) * PixelPerMeter : 0);
-
-    const initXMeters = initXInput ? parseFloat(initXInput.value) : 0;
-    x = x !== null ? x : RulerStartX + (initXMeters * PixelPerMeter);
-    x = Math.max(radius, Math.min(canvas.width - radius, x));
-
-    const initYMeters = initYInput ? parseFloat(initYInput.value) : 2.5;
-    y = y !== null ? y : canvas.height - (initYMeters * PixelPerMeter);
-    y = Math.min(canvas.height - radius, Math.max(radius, y)) - radius;
-
-    objects.push({
-        x,
-        y,
-        vx,
-        vy,
-        radius,
-        force: force !== null ? force : (forceInput ? parseFloat(forceInput.value) : 10),
-        mass: mass !== null ? mass : (massInput ? parseFloat(massInput.value) : 1),
-        angle: angle !== null ? angle : (angleInput ? parseFloat(angleInput.value) * Math.PI / 180 : 0),
-        useGravity: useGravity !== null && useGravity !== undefined
-            ? useGravity
-            : (useGravityInput ? useGravityInput.checked : true)
-
-
-    });
-}
-
-export function spawnBallFriction(canvas, PixelPerMeter, RulerStartX, objects, x = null, y = null, vx = null, vy = null,
-    mass = null, friction = null) {
-
-    const massInput = document.getElementById("mass");
-    const frictionInput = document.getElementById("friction");
-    const gravityInput = document.getElementById("gravity");
-
-    const initVelXInput = document.getElementById("initVelX");
-    const initVelYInput = document.getElementById("initVelY");
-    const initXInput = document.getElementById("initX");
-    const initYInput = document.getElementById("initY");
-
-    const gravityVal = gravityInput ? parseFloat(gravityInput.value) : 9.8;
-
-    const radius = 20;
-
-    vx = vx !== null ? vx : (initVelXInput ? parseFloat(initVelXInput.value) * PixelPerMeter : 0);
-    vy = vy !== null ? vy : (initVelYInput ? -parseFloat(initVelYInput.value) * PixelPerMeter : 0);
-
-    const initXMeters = initXInput ? parseFloat(initXInput.value) : 0;
-    x = x !== null ? x : RulerStartX + (initXMeters * PixelPerMeter);
-    x = Math.max(radius, Math.min(canvas.width - radius, x));
-
-    const initYMeters = initYInput ? parseFloat(initYInput.value) : 2.5;
-    y = y !== null ? y : canvas.height - (initYMeters * PixelPerMeter) - radius;
-    y = Math.min(canvas.height - radius, Math.max(radius, y));
-
-    objects.push({
-        x,
-        y,
-        vx,
-        vy,
-        radius,
-        mass: mass !== null ? mass : (massInput ? parseFloat(massInput.value) : 1),
-        gravity: gravityVal,
-        friction: friction !== null ? friction : (frictionInput ? parseFloat(frictionInput.value) : 0.1)
-    });
-}
-
-export function spawnBallWorkEnergy(canvas, PixelPerMeter, RulerStartX, objects, x = null, y = null, vx = null, vy = null) {
-
-    const massInput = document.getElementById("mass");
-    const gravityInput = document.getElementById("gravity");
-    const initXInput = document.getElementById("initX");
-    const heightInput = document.getElementById("initHeight");
-    const restitutionInput = document.getElementById("restitution");
-    const initVelXInput = document.getElementById("initVelX");
-    const initVelYInput = document.getElementById("initVelY");
-    const radius = 20;
-
-    const gravityVal = gravityInput ? parseFloat(gravityInput.value) : 9.8;
-    const restitutionVal = restitutionInput ? parseFloat(restitutionInput.value) : 0.8;
-
-    const xMeters = initXInput ? parseFloat(initXInput.value) : 0;
-    x = x !== null ? x : RulerStartX + (xMeters * PixelPerMeter);
-    x = Math.max(radius, Math.min(canvas.width - radius, x)); // clamp to canvas bounds
-
-    const heightMeters = heightInput ? parseFloat(heightInput.value) : 2.5;
-    y = y !== null ? y : canvas.height - (heightMeters * PixelPerMeter) - radius;
-    y = Math.max(radius, Math.min(canvas.height - radius, y)); // clamp to canvas bounds
-
-    vx = vx !== null ? vx : (initVelXInput ? parseFloat(initVelXInput.value) * PixelPerMeter : 0);
-    vy = vy !== null ? vy : (initVelYInput ? -parseFloat(initVelYInput.value) * PixelPerMeter : 0);
-
-    objects.push({
-        x,
-        y,
-        vx,
-        vy,
-        radius,
-        mass: massInput ? parseFloat(massInput.value) : 1,
-        gravity: gravityVal,
-        restitution: restitutionVal
-    });
-}
-
-export function getAccelerationFromForce(obj) {
-    const mass = obj.mass ?? 1;
-    const force = obj.force ?? 0;
-
-    if (!Number.isFinite(force) || !Number.isFinite(mass) || mass <= 0) {
-        return { ax: 0, ay: 0 }; // Prevent divide-by-zero or NaNs
+    if (obj.firstImpactTime !== null && clearance > (obj.postImpactMaxY ?? 0)) {
+      obj.postImpactMaxY = clearance;
     }
 
-    const angle = obj.angle ?? 0;
-    const acceleration = force / mass;
+    // Ground collision (except pure kinematics without ground)
+    if (lesson !== "kinematics") {
+      resolveGroundCollision(obj, lesson, simTime, defaults);
+    } else if (obj.y - obj.radius < 0 && obj.vy < 0) {
+      // Allow kinematics to still sit cleanly on ground if it descends there
+      resolveGroundCollision(obj, lesson, simTime, defaults);
+    }
+  }
 
-    return {
-        ax: acceleration * Math.cos(angle),
-        ay: -acceleration * Math.sin(angle),
-    };
+  // Pairwise elastic/inelastic circle collisions
+  for (let i = 0; i < objects.length; i++) {
+    for (let j = i + 1; j < objects.length; j++) {
+      resolveCircleCollision(objects[i], objects[j], defaults.restitution);
+    }
+  }
+
+  // Sample strobe trail every ~0.12 s
+  for (const obj of objects) {
+    const lastPoint = obj.trail?.[obj.trail.length - 1];
+    if (!lastPoint || simTime - lastPoint.t >= 0.12) {
+      if (!obj.trail) obj.trail = [];
+      obj.trail.push({ t: simTime, x: obj.x, y: obj.y, vx: obj.vx, vy: obj.vy });
+      if (obj.trail.length > 160) obj.trail.shift();
+    }
+  }
+}
+
+function resolveGroundCollision(obj, lesson, simTime, defaults = {}) {
+  if (obj.y - obj.radius > 0) {
+    obj.restingOnGround = false;
+    return;
+  }
+
+  const penetration = obj.radius - obj.y;
+  obj.y = obj.radius;
+
+  if (obj.vy < 0) {
+    if (obj.firstImpactX === null) {
+      obj.firstImpactX = obj.x;
+      obj.firstImpactTime = simTime;
+    }
+
+    const restitution =
+      lesson === "friction" ? 0.2 : lesson === "kinematics" ? 0.25 : (obj.restitution ?? defaults.restitution ?? 0.8);
+    const { ay } = computeAcceleration(obj, lesson, defaults);
+    // Rewind velocity back to exact ground contact to avoid artificial energy gain
+    const vyAtImpact = ay < 0 ? -Math.sqrt(Math.max(0, obj.vy * obj.vy + 2 * ay * penetration)) : obj.vy;
+    const keBefore = 0.5 * obj.mass * vyAtImpact * vyAtImpact;
+
+    if (Math.abs(vyAtImpact) < 0.25 || (lesson === "friction" && Math.abs(vyAtImpact) < 0.5)) {
+      obj.energyLost += keBefore;
+      obj.vy = 0;
+      if (ay <= 0) obj.restingOnGround = true;
+    } else {
+      obj.vy = -vyAtImpact * restitution;
+      obj.y = obj.radius;
+      const keAfter = 0.5 * obj.mass * obj.vy * obj.vy;
+      obj.energyLost += Math.max(0, keBefore - keAfter);
+      obj.restingOnGround = false;
+    }
+  }
+}
+
+function resolveCircleCollision(a, b, defaultRestitution = 0.8) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const dist = Math.hypot(dx, dy);
+  const minDist = a.radius + b.radius;
+
+  if (dist >= minDist) return;
+
+  const nx = dist > 1e-6 ? dx / dist : 1;
+  const ny = dist > 1e-6 ? dy / dist : 0;
+  const overlap = minDist - dist;
+
+  const invMassA = 1 / a.mass;
+  const invMassB = 1 / b.mass;
+  const invMassSum = invMassA + invMassB;
+
+  // Positional correction weighted by inverse mass
+  a.x -= nx * overlap * (invMassA / invMassSum);
+  a.y -= ny * overlap * (invMassA / invMassSum);
+  b.x += nx * overlap * (invMassB / invMassSum);
+  b.y += ny * overlap * (invMassB / invMassSum);
+
+  const rvx = b.vx - a.vx;
+  const rvy = b.vy - a.vy;
+  const velAlongNormal = rvx * nx + rvy * ny;
+
+  if (velAlongNormal > 0) return;
+
+  const e = Math.min(a.restitution ?? defaultRestitution, b.restitution ?? defaultRestitution);
+  const j = (-(1 + e) * velAlongNormal) / invMassSum;
+
+  const impulseX = j * nx;
+  const impulseY = j * ny;
+
+  a.vx -= impulseX * invMassA;
+  a.vy -= impulseY * invMassA;
+  b.vx += impulseX * invMassB;
+  b.vy += impulseY * invMassB;
+}
+
+/**
+ * Computes real-time telemetry (speed, energies, net acceleration) in SI units.
+ */
+export function computeTelemetry(obj) {
+  if (!obj) {
+    return { x: 0, y: 0, height: 0, vx: 0, vy: 0, speed: 0, ax: 0, ay: 0, accelMag: 0, pe: 0, ke: 0, totalE: 0, energyLost: 0 };
+  }
+
+  const height = Math.max(0, obj.y - obj.radius);
+  const speed = Math.hypot(obj.vx, obj.vy);
+  const accelMag = Math.hypot(obj.ax, obj.ay);
+  const pe = obj.mass * obj.gravity * height;
+  const ke = 0.5 * obj.mass * speed * speed;
+
+  return {
+    x: obj.x,
+    y: obj.y,
+    height,
+    vx: obj.vx,
+    vy: obj.vy,
+    speed,
+    ax: obj.ax,
+    ay: obj.ay,
+    accelMag,
+    pe,
+    ke,
+    totalE: pe + ke,
+    energyLost: obj.energyLost ?? 0
+  };
+}
+
+/**
+ * Evaluates user prediction against actual simulation outcome.
+ */
+export function evaluatePrediction(prediction, obj, lesson) {
+  if (!prediction || !obj) return null;
+
+  let actualX = obj.x;
+  let actualY = Math.max(0, obj.y - obj.radius);
+  let metricLabel = "Final Position";
+
+  if (lesson === "freefall") {
+    if (obj.firstImpactTime !== null && prediction.y > 0.4 && (obj.postImpactMaxY ?? 0) > 0.05) {
+      actualX = obj.x;
+      actualY = obj.postImpactMaxY;
+      metricLabel = "1st Bounce Peak Height";
+    } else if ((obj.maxHeightY ?? 0) > 0.5 && prediction.y > 0.4) {
+      actualX = obj.x;
+      actualY = obj.maxHeightY;
+      metricLabel = "Peak Height";
+    } else {
+      actualX = obj.firstImpactX ?? obj.x;
+      actualY = 0;
+      metricLabel = "Landing Point";
+    }
+  } else if (lesson === "workEnergy") {
+    if (obj.firstImpactTime !== null && prediction.y > 0.6 && (obj.postImpactMaxY ?? 0) > 0.05) {
+      actualX = obj.x;
+      actualY = obj.postImpactMaxY;
+      metricLabel = "Bounce Peak Height";
+    } else if (obj.firstImpactX !== null && prediction.y <= 0.6) {
+      actualX = obj.firstImpactX;
+      actualY = 0;
+      metricLabel = "First Impact Point";
+    } else {
+      metricLabel = "Final Position";
+    }
+  } else if (lesson === "kinematics") {
+    if (obj.firstImpactX !== null && prediction.y <= 1.0) {
+      actualX = obj.firstImpactX;
+      actualY = 0;
+      metricLabel = "First Impact Point";
+    } else {
+      metricLabel = "Endpoint Position";
+    }
+  } else if (lesson === "friction") {
+    actualX = obj.x;
+    actualY = 0;
+    metricLabel = "Stopping Point";
+  } else if (lesson === "forces") {
+    metricLabel = "Final Position";
+  }
+
+  const dx = actualX - prediction.x;
+  const dy = actualY - prediction.y;
+  const errorMeters = Math.hypot(dx, dy);
+  const scaleRef = 10; // 10m = 0% score falloff reference
+  const accuracy = clamp((1 - errorMeters / scaleRef) * 100, 0, 100);
+
+  return {
+    metricLabel,
+    predictedX: prediction.x,
+    predictedY: prediction.y,
+    actualX,
+    actualY,
+    errorMeters,
+    accuracy
+  };
+}
+
+function clamp(val, min, max) {
+  return Math.max(min, Math.min(max, val));
 }
