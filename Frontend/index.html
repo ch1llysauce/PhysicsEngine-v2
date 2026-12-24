@@ -41,6 +41,17 @@
     </div>
 
     <div class="header-actions">
+      <select id="demoPresetSelect" class="header-select" aria-label="Load demo experiment">
+        <option value="">Demos...</option>
+        <option value="apollo15-earth">Bowling vs. Ping-Pong (Earth Air)</option>
+        <option value="apollo15-moon">Apollo 15 Drop (Moon Vacuum)</option>
+        <option value="tennis-headwind">Tennis Serve vs. Headwind</option>
+        <option value="mars-arc">Mars vs. Earth Gravity Arc</option>
+      </select>
+      <button id="shareBtn" type="button" class="btn btn-sm btn-ghost" title="Copy shareable experiment link">
+        <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9.5l3-3"/><path d="M8.5 4.5l1.3-1.3a2.5 2.5 0 0 1 3.5 3.5L12 8"/><path d="M7.5 11.5l-1.3 1.3a2.5 2.5 0 0 1-3.5-3.5L4 8"/></svg>
+        <span id="shareBtnLabel">Share</span>
+      </button>
       <button id="themeBtn" type="button" class="btn btn-sm btn-ghost" aria-label="Toggle dark theme" title="Toggle Light / Dark mode">
         <svg id="themeIcon" class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 10.2A5.5 5.5 0 0 1 5.8 2.5a5.5 5.5 0 1 0 7.7 7.7z"/></svg>
         <span id="themeBtnLabel">Dark</span>
@@ -69,17 +80,38 @@
         <button id="clearPinBtn" type="button" class="btn btn-sm btn-ghost hidden">Clear Pin</button>
       </div>
 
-      <div class="canvas-wrapper">
+      <div id="canvasPipPlaceholder" class="canvas-pip-placeholder hidden">
+        <span>Canvas is floating in PiP mode.</span>
+        <button id="dockCanvasBtn" type="button" class="btn btn-sm btn-ghost">Dock Canvas</button>
+      </div>
+
+      <div id="canvasWrapper" class="canvas-wrapper">
+        <div id="pipHeader" class="pip-header hidden">
+          <span id="pipDragHandle" class="pip-drag-handle" title="Drag to move">
+            <svg class="btn-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="5" r="1.1"/><circle cx="10.5" cy="5" r="1.1"/><circle cx="5.5" cy="8.5" r="1.1"/><circle cx="10.5" cy="8.5" r="1.1"/><circle cx="5.5" cy="12" r="1.1"/><circle cx="10.5" cy="12" r="1.1"/></svg>
+          </span>
+          <div class="pip-actions">
+            <button id="pipZoomOutBtn" type="button" class="pip-btn pip-btn-mono" title="Zoom out" aria-label="Zoom out">-</button>
+            <button id="pipZoomInBtn" type="button" class="pip-btn pip-btn-mono" title="Zoom in" aria-label="Zoom in">+</button>
+            <button id="pipFitBtn" type="button" class="pip-btn active" title="Toggle Auto Fit" aria-label="Auto Fit">Fit</button>
+            <button id="pipPlayBtn" type="button" class="pip-btn pip-btn-primary" title="Play / Pause" aria-label="Play or pause">Play</button>
+            <button id="pipResetBtn" type="button" class="pip-btn" title="Try Again / Reset" aria-label="Reset">Reset</button>
+            <button id="pipCloseBtn" type="button" class="pip-btn" title="Dock canvas back" aria-label="Dock canvas">×</button>
+          </div>
+        </div>
         <canvas id="canvas"></canvas>
         <div class="canvas-zoom-bar" role="group" aria-label="Canvas zoom controls">
           <button id="zoomOutBtn" type="button" class="zoom-btn" title="Zoom out" aria-label="Zoom out">-</button>
           <button id="zoomResetBtn" type="button" class="zoom-btn zoom-pct" title="Reset zoom and pan">100%</button>
           <button id="zoomInBtn" type="button" class="zoom-btn" title="Zoom in" aria-label="Zoom in">+</button>
           <button id="zoomFitBtn" type="button" class="zoom-btn zoom-fit active" title="Auto-fit all objects in view">Auto Fit</button>
+          <button id="pinCanvasBtn" type="button" class="zoom-btn zoom-pin" title="Float canvas in movable Picture-in-Picture">PiP</button>
         </div>
+        <div id="pipResizeHandle" class="pip-resize-handle hidden" title="Drag to resize PiP" aria-label="Resize PiP"></div>
       </div>
 
       <div id="multiBallStats" class="multi-ball-stats hidden" aria-live="polite"></div>
+      <div id="dragDeltaBar" class="drag-delta-bar hidden" aria-live="polite"></div>
 
       <div class="playback-bar">
         <div class="playback-actions">
@@ -175,8 +207,8 @@
       <li><strong>Explore &amp; Predict:</strong> Adjust sliders on the right, click anywhere on the canvas to drop a prediction pin, then press <strong>Play</strong> to see your accuracy score.</li>
       <li><strong>Challenge Mode:</strong> Click <strong>Try Challenge</strong> to generate a random target. Tune the green-highlighted parameter to hit the target (visual guides stay hidden until your run finishes).</li>
       <li><strong>Equations &amp; Visualizer:</strong> Click any formula card below the canvas to view live LaTeX math and toggle analytical curves/markers on the canvas.</li>
-      <li><strong>Zoom &amp; Pan:</strong> Use <strong>+ / -</strong> or <strong>Ctrl + Scroll</strong> to zoom, drag on the canvas to pan, and click <strong>Auto Fit</strong> to frame all objects.</li>
-      <li><strong>Shortcuts:</strong> Press <strong>Space</strong> to Play/Pause, <strong>R</strong> to Reset/Try Again, and <strong>F</strong> to toggle Auto Fit.</li>
+      <li><strong>Zoom &amp; Pan:</strong> Scroll directly on the canvas (or use <strong>+ / -</strong>) to zoom toward your cursor, drag on the canvas to pan, and click <strong>Auto Fit</strong> to frame all objects.</li>
+      <li><strong>Shortcuts:</strong> Press <strong>Space</strong> to Play/Pause, <strong>R</strong> to Reset/Try Again, <strong>F</strong> to toggle Auto Fit, and <strong>Ctrl + Z</strong> to Undo.</li>
     </ul>
   </dialog>
 

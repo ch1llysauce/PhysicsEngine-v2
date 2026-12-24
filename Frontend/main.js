@@ -1,9 +1,10 @@
 import {
   FIXED_DT,
   PIXELS_PER_METER,
+  ENVIRONMENT_PRESETS,
+  OBJECT_PRESETS,
   createPhysicsObject,
   stepPhysics,
-  computeTelemetry,
   evaluatePrediction
 } from "./physics.js";
 import {
@@ -15,6 +16,7 @@ import {
   endWorldClip,
   drawEnvironment,
   drawTrail,
+  drawWindIndicator,
   drawPhysicsObject,
   drawPredictionOverlay,
   drawEquationGuide,
@@ -22,10 +24,14 @@ import {
 } from "./draw.js";
 import {
   MAX_BALLS,
+  DEMO_PRESETS,
   LESSON_CONFIG,
   generateChallenge,
   renderLessonControls,
   readLessonParams,
+  getGhostModeAvailability,
+  syncEnvControls,
+  updateDragDeltaBar,
   syncSliderInputs,
   extractParamsFromObject,
   renderBallSelector,
@@ -36,7 +42,15 @@ import {
   renderEquationsPanel,
   updateEquationPanel
 } from "./ui.js";
-import { LESSON_EQUATIONS } from "./equations.js";
+import { LESSON_EQUATIONS, getEquationsForLesson } from "./equations.js";
+import {
+  downloadJson,
+  downloadCsv,
+  startWebmExport,
+  buildShareUrl,
+  readExperimentFromSearch,
+  copyTextToClipboard
+} from "./export.js";
 
 const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
@@ -48,8 +62,24 @@ let cssHeight = 400;
 let currentLesson = null;
 let objects = [];
 let initialObjects = [];
+let ghostObjects = [];
+let initialGhostObjects = [];
+let previousRunFrames = [];
 let selectedBallIndex = 0;
 let recordedFrames = [];
+
+let envState = {
+  planet: "earth",
+  airDensity: ENVIRONMENT_PRESETS.earth.airDensity,
+  objectPreset: "custom",
+  massOverride: null,
+  physRadius: OBJECT_PRESETS.custom.physRadius,
+  dragCoeff: OBJECT_PRESETS.custom.dragCoeff,
+  airDrag: false,
+  showGhost: false,
+  ghostMode: "vacuum",
+  windX: 0
+};
 
 const EXTRA_BALL_PALETTES = [
   { hi: "#ea7a4d", fill: "#c2410c", stroke: "#9a3412", trail: "rgba(194, 65, 12, 0.32)" },
@@ -71,7 +101,12 @@ let isPaused = false;
 let isFinished = false;
 let isReplaying = false;
 let isExportingWebm = false;
+let activeDemoId = "";
 let replayIndex = 0;
+
+const MAX_UNDO_HISTORY = 30;
+let undoStack = [];
+let lastContinuousUndoTs = 0;
 let replaySpeed = 1;
 let replayElapsedMs = 0;
 
@@ -104,21 +139,27 @@ function getPpm() {
 function updateZoomButtonsUI() {
   const pctEl = document.getElementById("zoomResetBtn");
   if (pctEl) pctEl.textContent = `${Math.round(zoom * 100)}%`;
-  const fitEl = document.getElementById("zoomFitBtn");
-  if (fitEl) {
-    fitEl.classList.toggle("active", autoFit);
-    fitEl.setAttribute("aria-pressed", String(autoFit));
+  for (const id of ["zoomFitBtn", "pipFitBtn"]) {
+    const fitEl = document.getElementById(id);
+    if (fitEl) {
+      fitEl.classList.toggle("active", autoFit);
+      fitEl.setAttribute("aria-pressed", String(autoFit));
+    }
   }
 }
 
-function setZoom(nextZoom, anchorCssX = null, fromManual = true) {
+function setZoom(nextZoom, anchorCssX = null, fromManual = true, anchorCssY = null) {
   if (fromManual) autoFit = false;
   const clamped = Math.max(MIN_ZOOM, Math.min(3.0, nextZoom));
   if (anchorCssX !== null) {
-    const worldBefore = canvasToWorld(anchorCssX, cssHeight / 2, cssHeight, getPpm(), panX, panY).x;
+    const yPx = anchorCssY ?? cssHeight / 2;
+    const worldBefore = canvasToWorld(anchorCssX, yPx, cssHeight, getPpm(), panX, panY);
     zoom = clamped;
-    const worldAfter = canvasToWorld(anchorCssX, cssHeight / 2, cssHeight, getPpm(), panX, panY).x;
-    panX = Math.max(MIN_PAN_X, panX + (worldBefore - worldAfter));
+    const worldAfter = canvasToWorld(anchorCssX, yPx, cssHeight, getPpm(), panX, panY);
+    panX = Math.max(MIN_PAN_X, panX + (worldBefore.x - worldAfter.x));
+    if (anchorCssY !== null) {
+      panY = Math.max(0, Math.min(80, panY + (worldBefore.y - worldAfter.y)));
+    }
   } else {
     zoom = clamped;
   }
@@ -130,7 +171,8 @@ function fitAllObjects(shouldRender = true) {
   let minX = DEFAULT_PAN_X;
   let maxX = 12;
   let maxY = 12;
-  for (const o of objects) {
+  const visibleList = envState.showGhost && !activeChallenge ? [...objects, ...ghostObjects] : objects;
+  for (const o of visibleList) {
     minX = Math.min(minX, o.x - o.radius - 3);
     maxX = Math.max(maxX, o.x + o.radius + 4);
     maxY = Math.max(maxY, o.y + o.radius + 4);
@@ -151,8 +193,8 @@ function fitAllObjects(shouldRender = true) {
     maxY = Math.max(maxY, prediction.y + 3);
   }
 
-  const plotW = Math.max(200, cssWidth - 72);
-  const plotH = Math.max(150, cssHeight - 54);
+  const plotW = Math.max(80, cssWidth - ORIGIN_X - 16);
+  const plotH = Math.max(60, cssHeight - GROUND_OFFSET_Y - 16);
   const ppmX = plotW / Math.max(12, maxX - minX);
   const ppmY = plotH / Math.max(8, maxY);
   const targetZoom = Math.min(1, Math.max(MIN_ZOOM, Math.min(ppmX, ppmY) / PIXELS_PER_METER));
@@ -167,8 +209,8 @@ function fitAllObjects(shouldRender = true) {
 function resizeCanvas() {
   const wrapper = canvas.parentElement;
   if (!wrapper) return;
-  cssWidth = wrapper.clientWidth || 800;
-  cssHeight = Math.max(260, wrapper.clientHeight || cssWidth / 2);
+  cssWidth = canvas.clientWidth || wrapper.clientWidth || 800;
+  cssHeight = Math.max(140, canvas.clientHeight || wrapper.clientHeight || cssWidth / 2);
   const dpr = window.devicePixelRatio || 1;
 
   canvas.width = Math.floor(cssWidth * dpr);
@@ -186,20 +228,244 @@ function cloneObjectsForSnapshot(list) {
   }));
 }
 
+function getGhostTagText(mode) {
+  if (mode === "earth") return "Earth";
+  if (mode === "previous") return "Prev Run";
+  return "Ideal";
+}
+
+function getPreviousRunObjectsAtTime(timeMs) {
+  if (previousRunFrames.length === 0) return [];
+  let chosen = previousRunFrames[0];
+  for (let i = 1; i < previousRunFrames.length; i++) {
+    if (previousRunFrames[i].time <= timeMs) chosen = previousRunFrames[i];
+    else break;
+  }
+  return cloneObjectsForSnapshot(chosen.objects ?? []);
+}
+
+function createGhostFromObject(obj, lesson, mode = "vacuum") {
+  const baseParams = {
+    ...(obj.spawnParams ?? {}),
+    initX: obj.x,
+    initY: Math.max(0, obj.y - obj.radius),
+    initHeight: Math.max(0, obj.y - obj.radius)
+  };
+
+  let ghostParams;
+  if (mode === "earth") {
+    ghostParams = {
+      ...baseParams,
+      gravity: ENVIRONMENT_PRESETS.earth.gravity,
+      ...(lesson === "kinematics" ? { accelY: -ENVIRONMENT_PRESETS.earth.gravity } : {}),
+      airDrag: Boolean(envState.airDrag),
+      airDensity: envState.airDrag ? ENVIRONMENT_PRESETS.earth.airDensity : 0,
+      windX: envState.airDrag ? envState.windX : 0
+    };
+  } else {
+    ghostParams = {
+      ...baseParams,
+      airDrag: false,
+      airDensity: 0,
+      windX: 0
+    };
+  }
+
+  const ghost = createPhysicsObject(lesson, ghostParams);
+  ghost.x = obj.x;
+  ghost.y = obj.y;
+  ghost.vx = obj.vx;
+  ghost.vy = obj.vy;
+  ghost.ballNum = obj.ballNum;
+  ghost.trail = [{ t: 0, x: ghost.x, y: ghost.y, vx: ghost.vx, vy: ghost.vy }];
+  return ghost;
+}
+
+function getGhostStepParams(mode) {
+  const params = readLessonParams(currentLesson, envState);
+  if (mode === "earth") {
+    return {
+      ...params,
+      gravity: ENVIRONMENT_PRESETS.earth.gravity,
+      ...(currentLesson === "kinematics" ? { accelY: -ENVIRONMENT_PRESETS.earth.gravity } : {}),
+      airDrag: Boolean(envState.airDrag),
+      airDensity: envState.airDrag ? ENVIRONMENT_PRESETS.earth.airDensity : 0,
+      windX: envState.airDrag ? envState.windX : 0
+    };
+  }
+  return { ...params, airDrag: false, airDensity: 0, windX: 0 };
+}
+
+function fastForwardGhostToTime(targetTimeSec, mode) {
+  if (!currentLesson || activeChallenge) return [];
+  if (mode === "previous") return getPreviousRunObjectsAtTime(targetTimeSec * 1000);
+  if (mode === "vacuum" && (!envState.airDrag || envState.airDensity <= 0)) return [];
+
+  const baseSource = initialObjects.length > 0 ? initialObjects : objects;
+  const ghosts = baseSource.map((o) => createGhostFromObject(o, currentLesson, mode));
+  const stepParams = getGhostStepParams(mode);
+  let t = 0;
+  const maxSteps = Math.min(4000, Math.round(targetTimeSec / FIXED_DT));
+  for (let i = 0; i < maxSteps; i++) {
+    t += FIXED_DT;
+    stepPhysics(ghosts, currentLesson, FIXED_DT, t, stepParams);
+  }
+  return ghosts;
+}
+
+function rebuildRecordedFrameGhosts(mode) {
+  if (!currentLesson || recordedFrames.length === 0) return;
+  if (mode === "previous") {
+    for (const frame of recordedFrames) {
+      frame.ghosts = getPreviousRunObjectsAtTime(frame.time);
+    }
+    return;
+  }
+  if (mode === "vacuum" && (!envState.airDrag || envState.airDensity <= 0)) {
+    for (const frame of recordedFrames) {
+      frame.ghosts = [];
+    }
+    return;
+  }
+
+  const baseSource = initialObjects.length > 0 ? initialObjects : (recordedFrames[0]?.objects ?? []);
+  const ghosts = baseSource.map((o) => createGhostFromObject(o, currentLesson, mode));
+  const stepParams = getGhostStepParams(mode);
+  let t = 0;
+  for (const frame of recordedFrames) {
+    const targetSec = (frame.time ?? 0) / 1000;
+    let guard = 0;
+    while (t + FIXED_DT * 0.5 < targetSec && guard < 4000) {
+      t += FIXED_DT;
+      stepPhysics(ghosts, currentLesson, FIXED_DT, t, stepParams);
+      guard++;
+    }
+    frame.ghosts = cloneObjectsForSnapshot(ghosts);
+  }
+}
+
+function rebuildGhosts() {
+  if (!currentLesson || activeChallenge) {
+    ghostObjects = [];
+    initialGhostObjects = [];
+    return;
+  }
+
+  const mode = envState.ghostMode ?? "vacuum";
+  if (mode === "previous") {
+    ghostObjects = getPreviousRunObjectsAtTime(0);
+    initialGhostObjects = cloneObjectsForSnapshot(ghostObjects);
+    return;
+  }
+
+  if (mode === "vacuum" && (!envState.airDrag || envState.airDensity <= 0)) {
+    ghostObjects = [];
+    initialGhostObjects = [];
+    return;
+  }
+
+  ghostObjects = objects.map((o) => createGhostFromObject(o, currentLesson, mode));
+  initialGhostObjects = cloneObjectsForSnapshot(ghostObjects);
+}
+
 function recordSnapshot() {
   recordedFrames.push({
     time: Math.round(simTime * 1000),
     lesson: currentLesson,
-    objects: cloneObjectsForSnapshot(objects)
+    objects: cloneObjectsForSnapshot(objects),
+    ghosts: cloneObjectsForSnapshot(ghostObjects)
   });
+}
+
+function captureUndoSnapshot() {
+  const source = isFinished && initialObjects.length > 0 ? initialObjects : objects;
+  if (!currentLesson || source.length === 0) return null;
+  return {
+    envState: { ...envState },
+    selectedBallIndex,
+    activeDemoId,
+    balls: cloneObjectsForSnapshot(source).map((o) => ({
+      ...o,
+      spawnParams: o.spawnParams ? { ...o.spawnParams } : extractParamsFromObject(o)
+    }))
+  };
+}
+
+function pushUndoSnapshot(continuous = false) {
+  if (activeChallenge) return;
+  const now = performance.now();
+  if (continuous && now - lastContinuousUndoTs < 400) return;
+  const snap = captureUndoSnapshot();
+  if (!snap) return;
+  if (continuous) lastContinuousUndoTs = now;
+  undoStack.push(snap);
+  if (undoStack.length > MAX_UNDO_HISTORY) undoStack.shift();
+}
+
+function handleUndo() {
+  if (!currentLesson || activeChallenge || isStarted || isReplaying || undoStack.length === 0) return;
+  const snap = undoStack.pop();
+  if (!snap) return;
+
+  const prevAirDrag = envState.airDrag;
+  isFinished = false;
+  simTime = 0;
+  recordedFrames = [];
+  evaluation = null;
+  challengeResult = null;
+
+  envState = { ...snap.envState };
+  setActiveDemo(snap.activeDemoId);
+
+  objects = snap.balls.map((b, i) => {
+    const rebuilt = createPhysicsObject(currentLesson, b.spawnParams);
+    rebuilt.ballNum = b.ballNum ?? i + 1;
+    rebuilt.customPalette = b.customPalette;
+    rebuilt.spawnParams = { ...b.spawnParams };
+    return rebuilt;
+  });
+  selectedBallIndex = Math.max(0, Math.min(objects.length - 1, snap.selectedBallIndex));
+  initialObjects = cloneObjectsForSnapshot(objects);
+  rebuildGhosts();
+
+  const active = getSelectedBall();
+  if (active?.spawnParams) {
+    syncSliderInputs(currentLesson, active.spawnParams);
+  }
+  if (prevAirDrag !== envState.airDrag) {
+    const eqs = getEquationsForLesson(currentLesson, envState.airDrag);
+    if (!eqs.some((e) => e.id === activeEquationId)) {
+      activeEquationId = eqs[0]?.id ?? null;
+    }
+    renderEquationsPanel(currentLesson, activeEquationId, handleSelectEquation, envState.airDrag);
+  }
+  updateUIState();
+  renderScene();
 }
 
 function switchLesson(lesson, overrideParams = null, challenge = null) {
   if (!LESSON_CONFIG[lesson]) return;
   currentLesson = lesson;
+  undoStack = [];
+  previousRunFrames = [];
   localStorage.setItem("currentLesson", lesson);
 
   activeChallenge = challenge;
+  if (challenge) {
+    setActiveDemo("");
+    envState = {
+      planet: "earth",
+      airDensity: ENVIRONMENT_PRESETS.earth.airDensity,
+      objectPreset: "custom",
+      massOverride: null,
+      physRadius: OBJECT_PRESETS.custom.physRadius,
+      dragCoeff: OBJECT_PRESETS.custom.dragCoeff,
+      airDrag: false,
+      showGhost: false,
+      ghostMode: "vacuum",
+      windX: 0
+    };
+  }
   challengeResult = null;
   challengeCredited = false;
   prediction = null;
@@ -227,27 +493,221 @@ function switchLesson(lesson, overrideParams = null, challenge = null) {
     {
       onAddBall: handleAddBall,
       onRandomize: handleRandomizeBalls,
+      onUndo: handleUndo,
       onResetSingleBall: handleResetSingleBall,
       onParamChange: handleParamChange,
+      onSelectPlanet: handleSelectPlanet,
+      onSelectObjectPreset: handleSelectObjectPreset,
+      onApplyPresetAll: handleApplyPresetAll,
+      onEnvChange: handleEnvChange,
       onLoadChallenge: handleLoadChallenge,
       onNextChallenge: handleNextChallenge
     },
     overrideParams,
-    challenge?.highlightField ?? null
+    challenge?.highlightField ?? null,
+    envState
   );
 
-  renderEquationsPanel(lesson, activeEquationId, handleSelectEquation);
+  // If a non-earth planet or custom object preset is already active when switching lessons, sync sliders
+  if (!challenge && !overrideParams) {
+    applyEnvToLessonSliders(lesson);
+  }
+
+  renderEquationsPanel(lesson, activeEquationId, handleSelectEquation, envState.airDrag && !challenge);
 
   resetSimulation(false);
   handleAddBall();
 }
 
+function applyEnvToLessonSliders(lesson) {
+  const updates = {};
+  const planet = ENVIRONMENT_PRESETS[envState.planet];
+  if (planet) {
+    if (lesson === "kinematics") updates.accelY = -planet.gravity;
+    else updates.gravity = planet.gravity;
+  }
+  const preset = OBJECT_PRESETS[envState.objectPreset];
+  if (preset && preset.id !== "custom") {
+    if (preset.mass !== null) updates.mass = preset.mass;
+    if (preset.restitution !== null) updates.restitution = preset.restitution;
+  }
+  if (Object.keys(updates).length > 0) {
+    syncSliderInputs(lesson, updates);
+  }
+}
+
+function setActiveDemo(demoId) {
+  activeDemoId = demoId || "";
+  const sel = document.getElementById("demoPresetSelect");
+  if (sel && sel.value !== activeDemoId) {
+    sel.value = activeDemoId;
+  }
+}
+
+function autoResolveGhostMode() {
+  if (!currentLesson || activeChallenge) return;
+  const params = readLessonParams(currentLesson, envState);
+  const curG = currentLesson === "kinematics"
+    ? Math.abs(Number(params.accelY ?? 9.8))
+    : Number(params.gravity ?? ENVIRONMENT_PRESETS[envState.planet]?.gravity ?? 9.8);
+  const avail = getGhostModeAvailability(envState, curG);
+  const mode = envState.ghostMode ?? avail.preferred;
+  if ((mode === "vacuum" && !avail.vacuumValid) || (mode === "earth" && !avail.earthValid)) {
+    envState.ghostMode = avail.preferred;
+  }
+}
+
+function handleSelectPlanet(planetId) {
+  if (!currentLesson || activeChallenge || isStarted || isReplaying) return;
+  const planet = ENVIRONMENT_PRESETS[planetId];
+  if (!planet) return;
+  pushUndoSnapshot(false);
+  setActiveDemo("");
+  envState.planet = planet.id;
+  envState.airDensity = planet.airDensity;
+  if (currentLesson === "kinematics") {
+    syncSliderInputs(currentLesson, { accelY: -planet.gravity });
+  } else {
+    syncSliderInputs(currentLesson, { gravity: planet.gravity });
+  }
+  autoResolveGhostMode();
+  handleParamChange("__planet");
+}
+
+function handleSelectObjectPreset(presetId) {
+  if (!currentLesson || activeChallenge || isStarted || isReplaying) return;
+  const preset = OBJECT_PRESETS[presetId] ?? OBJECT_PRESETS.custom;
+  pushUndoSnapshot(false);
+  setActiveDemo("");
+  envState.objectPreset = preset.id;
+  envState.massOverride = preset.mass;
+  envState.physRadius = preset.physRadius;
+  envState.dragCoeff = preset.dragCoeff;
+
+  const updates = {};
+  if (preset.mass !== null) updates.mass = preset.mass;
+  if (preset.restitution !== null) updates.restitution = preset.restitution;
+  if (Object.keys(updates).length > 0) {
+    syncSliderInputs(currentLesson, updates);
+  }
+  handleParamChange();
+}
+
+function handleApplyPresetAll() {
+  if (!currentLesson || activeChallenge || isStarted || isReplaying || objects.length <= 1) return;
+  const preset = OBJECT_PRESETS[envState.objectPreset] ?? OBJECT_PRESETS.custom;
+  pushUndoSnapshot(false);
+  setActiveDemo("");
+
+  const sourceList = isFinished && initialObjects.length === objects.length ? initialObjects : objects;
+  isFinished = false;
+  simTime = 0;
+  recordedFrames = [];
+  evaluation = null;
+  challengeResult = null;
+
+  objects = sourceList.map((o) => {
+    const merged = {
+      ...(o.spawnParams ?? {}),
+      objectPreset: preset.id,
+      physRadius: preset.physRadius,
+      dragCoeff: preset.dragCoeff,
+      airDrag: envState.airDrag,
+      airDensity: envState.airDensity,
+      windX: envState.windX
+    };
+    if (preset.mass !== null) merged.mass = preset.mass;
+    if (preset.restitution !== null) merged.restitution = preset.restitution;
+
+    const rebuilt = createPhysicsObject(currentLesson, merged);
+    rebuilt.ballNum = o.ballNum;
+    rebuilt.customPalette = o.customPalette;
+    rebuilt.spawnParams = merged;
+    return rebuilt;
+  });
+
+  initialObjects = cloneObjectsForSnapshot(objects);
+  rebuildGhosts();
+  const active = getSelectedBall();
+  if (active?.spawnParams) syncSliderInputs(currentLesson, active.spawnParams);
+  updateUIState();
+  renderScene();
+}
+
+function handleEnvChange(patch) {
+  if (!currentLesson || activeChallenge) return;
+  const keys = Object.keys(patch);
+  // Allow toggling Ghost visibility or switching Ghost mode live during animation, pause, finish, or replay
+  if (keys.length === 1 && keys[0] === "showGhost") {
+    envState = { ...envState, showGhost: Boolean(patch.showGhost) };
+    if (envState.showGhost) {
+      autoResolveGhostMode();
+      if (isStarted || isReplaying || isFinished) {
+        rebuildRecordedFrameGhosts(envState.ghostMode);
+        ghostObjects = isReplaying && recordedFrames[replayIndex]
+          ? cloneObjectsForSnapshot(recordedFrames[replayIndex].ghosts ?? [])
+          : fastForwardGhostToTime(simTime, envState.ghostMode);
+      } else {
+        rebuildGhosts();
+      }
+    }
+    updateUIState();
+    renderScene();
+    return;
+  }
+
+  if (keys.length === 1 && keys[0] === "ghostMode") {
+    envState = { ...envState, ghostMode: patch.ghostMode };
+    if (isStarted || isReplaying || isFinished) {
+      rebuildRecordedFrameGhosts(envState.ghostMode);
+      ghostObjects = isReplaying && recordedFrames[replayIndex]
+        ? cloneObjectsForSnapshot(recordedFrames[replayIndex].ghosts ?? [])
+        : fastForwardGhostToTime(simTime, envState.ghostMode);
+      updateUIState();
+      renderScene();
+    } else {
+      pushUndoSnapshot(false);
+      setActiveDemo("");
+      rebuildGhosts();
+      updateUIState();
+      renderScene();
+    }
+    return;
+  }
+
+  if (isStarted || isReplaying) return;
+  pushUndoSnapshot(keys.includes("windX"));
+  setActiveDemo("");
+  const prevAirDrag = envState.airDrag;
+  envState = { ...envState, ...patch };
+
+  // When turning Air Resistance ON, automatically enable Ideal (Vacuum) ghost on non-vacuum planets
+  if (!prevAirDrag && envState.airDrag && !envState.showGhost && envState.airDensity > 0) {
+    envState.showGhost = true;
+    envState.ghostMode = "vacuum";
+  }
+  autoResolveGhostMode();
+
+  if (prevAirDrag !== envState.airDrag) {
+    const eqs = getEquationsForLesson(currentLesson, envState.airDrag);
+    if (!eqs.some((e) => e.id === activeEquationId)) {
+      activeEquationId = eqs[0]?.id ?? null;
+    }
+    renderEquationsPanel(currentLesson, activeEquationId, handleSelectEquation, envState.airDrag);
+  }
+  handleParamChange("__env");
+}
+
 function handleAddBall() {
   if (!currentLesson || isStarted || isReplaying || objects.length >= MAX_BALLS) return;
+  if (objects.length > 0) {
+    pushUndoSnapshot(false);
+    setActiveDemo("");
+  }
   if (isFinished) {
     resetSimulation(false);
   }
-  const params = readLessonParams(currentLesson);
+  const params = readLessonParams(currentLesson, envState);
   const obj = createPhysicsObject(currentLesson, params);
 
   // Auto-offset if new ball would overlap any existing ball
@@ -273,6 +733,7 @@ function handleAddBall() {
   objects.push(obj);
   selectedBallIndex = objects.length - 1;
   initialObjects = cloneObjectsForSnapshot(objects);
+  rebuildGhosts();
   updateUIState();
   renderScene();
 }
@@ -284,7 +745,7 @@ function randRange(min, max, step = 0.5) {
 }
 
 function buildRandomBallParams(lesson) {
-  const base = readLessonParams(lesson);
+  const base = readLessonParams(lesson, envState);
   switch (lesson) {
     case "freefall":
       return {
@@ -340,6 +801,8 @@ function buildRandomBallParams(lesson) {
 
 function handleRandomizeBalls() {
   if (!currentLesson || activeChallenge || ((isStarted || isReplaying) && !isPaused)) return;
+  pushUndoSnapshot(false);
+  setActiveDemo("");
   resetSimulation(false);
 
   const count = 1 + Math.floor(Math.random() * 7); // 1 to 7 balls
@@ -368,6 +831,7 @@ function handleRandomizeBalls() {
   objects = spawned;
   selectedBallIndex = 0;
   initialObjects = cloneObjectsForSnapshot(objects);
+  rebuildGhosts();
   syncSliderInputs(currentLesson, objects[0].spawnParams);
   updateUIState();
   renderScene();
@@ -377,30 +841,42 @@ function handleSelectBall(idx) {
   if (idx < 0 || idx >= objects.length) return;
   selectedBallIndex = idx;
   const ball = objects[selectedBallIndex];
-  syncSliderInputs(currentLesson, ball.spawnParams ?? extractParamsFromObject(ball));
+  const sp = ball.spawnParams ?? extractParamsFromObject(ball);
+  const presetKey = sp.objectPreset && OBJECT_PRESETS[sp.objectPreset] ? sp.objectPreset : "custom";
+  const preset = OBJECT_PRESETS[presetKey];
+  envState.objectPreset = preset.id;
+  envState.massOverride = preset.mass;
+  envState.physRadius = sp.physRadius ?? preset.physRadius;
+  envState.dragCoeff = sp.dragCoeff ?? preset.dragCoeff;
+  syncSliderInputs(currentLesson, sp);
   updateUIState();
   renderScene();
 }
 
 function handleResetSingleBall() {
   if (!currentLesson || isStarted || isReplaying) return;
+  if (objects.length > 1) {
+    pushUndoSnapshot(false);
+    setActiveDemo("");
+  }
   isFinished = false;
   simTime = 0;
   recordedFrames = [];
   evaluation = null;
   challengeResult = null;
-  const params = readLessonParams(currentLesson);
+  const params = readLessonParams(currentLesson, envState);
   const obj = createPhysicsObject(currentLesson, params);
   obj.ballNum = 1;
   obj.spawnParams = { ...params };
   objects = [obj];
   selectedBallIndex = 0;
   initialObjects = cloneObjectsForSnapshot(objects);
+  rebuildGhosts();
   updateUIState();
   renderScene();
 }
 
-function handleParamChange() {
+function handleParamChange(changedFieldId = null) {
   if (!currentLesson || isStarted || isReplaying) return;
   const wasFinished = isFinished;
   isFinished = false;
@@ -409,15 +885,49 @@ function handleParamChange() {
   evaluation = null;
   challengeResult = null;
 
-  const params = readLessonParams(currentLesson);
-  if (objects.length > 1 && !wasFinished) {
-    const idx = Math.max(0, Math.min(objects.length - 1, selectedBallIndex));
-    const prev = objects[idx];
-    const updated = createPhysicsObject(currentLesson, params);
-    updated.ballNum = prev.ballNum;
-    updated.customPalette = prev.customPalette;
-    updated.spawnParams = { ...params };
-    objects[idx] = updated;
+  if (changedFieldId && !changedFieldId.startsWith("__")) {
+    pushUndoSnapshot(true);
+    setActiveDemo("");
+  }
+  if (changedFieldId === "gravity" || changedFieldId === "accelY") {
+    envState.planet = "custom";
+    autoResolveGhostMode();
+  }
+  if (changedFieldId === "mass" || changedFieldId === "restitution") {
+    envState.objectPreset = "custom";
+    envState.massOverride = null;
+  }
+
+  const params = readLessonParams(currentLesson, envState);
+  const isGlobalEnvEdit = changedFieldId === "__planet" || changedFieldId === "__env";
+  if (objects.length > 1 && (!wasFinished || isGlobalEnvEdit)) {
+    const sourceList = wasFinished && initialObjects.length === objects.length ? initialObjects : objects;
+    const idx = Math.max(0, Math.min(sourceList.length - 1, selectedBallIndex));
+    const planet = ENVIRONMENT_PRESETS[envState.planet];
+    objects = sourceList.map((o, i) => {
+      if (i === idx && !isGlobalEnvEdit) {
+        const updated = createPhysicsObject(currentLesson, params);
+        updated.ballNum = o.ballNum;
+        updated.customPalette = o.customPalette;
+        updated.spawnParams = { ...params };
+        return updated;
+      }
+      const merged = {
+        ...(o.spawnParams ?? {}),
+        airDrag: params.airDrag,
+        airDensity: params.airDensity,
+        windX: params.windX
+      };
+      if (changedFieldId === "__planet" && planet) {
+        if (currentLesson === "kinematics") merged.accelY = -planet.gravity;
+        else merged.gravity = planet.gravity;
+      }
+      const rebuilt = createPhysicsObject(currentLesson, merged);
+      rebuilt.ballNum = o.ballNum;
+      rebuilt.customPalette = o.customPalette;
+      rebuilt.spawnParams = merged;
+      return rebuilt;
+    });
   } else if (objects.length > 1 && wasFinished && initialObjects.length > 1) {
     objects = cloneObjectsForSnapshot(initialObjects);
     selectedBallIndex = Math.max(0, Math.min(objects.length - 1, selectedBallIndex));
@@ -429,13 +939,14 @@ function handleParamChange() {
     selectedBallIndex = 0;
   }
   initialObjects = cloneObjectsForSnapshot(objects);
+  rebuildGhosts();
   updateUIState();
   renderScene();
 }
 
 function handleSelectEquation(eqId) {
   activeEquationId = eqId;
-  renderEquationsPanel(currentLesson, activeEquationId, handleSelectEquation);
+  renderEquationsPanel(currentLesson, activeEquationId, handleSelectEquation, envState.airDrag && !activeChallenge);
   updateUIState();
   renderScene();
 }
@@ -472,6 +983,7 @@ function toggleStartPause() {
     challengeResult = null;
     if (initialObjects.length > 0) {
       objects = cloneObjectsForSnapshot(initialObjects);
+      ghostObjects = cloneObjectsForSnapshot(initialGhostObjects);
     } else {
       handleParamChange();
     }
@@ -479,6 +991,7 @@ function toggleStartPause() {
 
   if (!isStarted && !isFinished && objects.length > 0) {
     initialObjects = cloneObjectsForSnapshot(objects);
+    rebuildGhosts();
     isStarted = true;
     isPaused = false;
     simTime = 0;
@@ -522,6 +1035,13 @@ function finishSimulation() {
   if (slider && recordedFrames.length > 0) {
     slider.max = String(recordedFrames.length - 1);
     slider.value = String(recordedFrames.length - 1);
+  }
+
+  if (!activeChallenge && recordedFrames.length > 1) {
+    previousRunFrames = recordedFrames.map((f) => ({
+      time: f.time,
+      objects: cloneObjectsForSnapshot(f.objects)
+    }));
   }
 
   updateUIState();
@@ -611,6 +1131,7 @@ function startReplay() {
   replayIndex = 0;
   replayElapsedMs = 0;
   objects = cloneObjectsForSnapshot(recordedFrames[0].objects);
+  ghostObjects = cloneObjectsForSnapshot(recordedFrames[0].ghosts ?? []);
 
   const slider = document.getElementById("replaySlider");
   if (slider) {
@@ -632,6 +1153,8 @@ function resetSimulation(clearChallenge = true) {
   replayIndex = 0;
   replayElapsedMs = 0;
   objects = [];
+  ghostObjects = [];
+  initialGhostObjects = [];
   recordedFrames = [];
   evaluation = null;
   challengeResult = null;
@@ -744,8 +1267,10 @@ function updateUIState() {
     isFinished,
     isReplaying,
     hasFrames: recordedFrames.length > 0,
-    hasChallenge: Boolean(activeChallenge)
+    hasChallenge: Boolean(activeChallenge),
+    canUndo: undoStack.length > 0
   });
+  syncPipPlaybackButton();
 
   renderBallSelector(objects, selectedBallIndex, currentLesson, handleSelectBall, false);
   updateMultiBallStats(objects, selectedBallIndex, currentLesson, handleSelectBall);
@@ -762,11 +1287,15 @@ function updateUIState() {
   });
 
   const activeBall = getSelectedBall();
+  const activeGhost = envState.showGhost ? (ghostObjects[selectedBallIndex] ?? ghostObjects[0] ?? null) : null;
+  syncEnvControls(envState, activeBall, Boolean(activeChallenge), !currentLesson || isStarted || isReplaying, objects.length);
+  updateDragDeltaBar(activeBall, activeGhost, currentLesson, envState, Boolean(activeChallenge), previousRunFrames.length > 0);
+
   const displayTime = isReplaying && recordedFrames[replayIndex]
     ? recordedFrames[replayIndex].time / 1000
     : simTime;
-  const params = activeBall?.spawnParams ?? (currentLesson ? readLessonParams(currentLesson) : {});
-  const eqOpts = { isChallenge: Boolean(activeChallenge), isFinished };
+  const params = activeBall?.spawnParams ?? (currentLesson ? readLessonParams(currentLesson, envState) : {});
+  const eqOpts = { isChallenge: Boolean(activeChallenge), isFinished, airDrag: envState.airDrag };
   activeEquationGuide = currentLesson
     ? updateEquationPanel(currentLesson, activeEquationId, params, activeBall, displayTime, showFormulaGuide, eqOpts)
     : null;
@@ -788,18 +1317,65 @@ function renderScene() {
   if (currentLesson) {
     const showIndex = objects.length > 1;
     const showLabel = objects.length === 1;
+
+    // Render comparison ghost trajectories & bodies underneath real balls
+    if (ghostObjects.length > 0 && envState.showGhost && !activeChallenge) {
+      const ghostTagText = getGhostTagText(envState.ghostMode);
+      for (const ghost of ghostObjects) {
+        drawTrail(ctx, ghost, cssHeight, currentLesson, ppm, panX, panY, { isGhost: true });
+      }
+      ghostObjects.forEach((ghost, idx) => {
+        const real = objects[idx];
+        const separated = real ? Math.hypot(ghost.x - real.x, ghost.y - real.y) > 0.45 : true;
+        drawPhysicsObject(ctx, ghost, cssHeight, currentLesson, ppm, {
+          panX,
+          panY,
+          isGhost: true,
+          showGhostTag: showLabel && separated,
+          ghostTagText
+        });
+      });
+    }
+
     for (const obj of objects) {
       drawTrail(ctx, obj, cssHeight, currentLesson, ppm, panX, panY);
     }
-    objects.forEach((obj, idx) => {
+
+    // For <= 3 balls, show all preset tags (staggering vertically if two are close); for > 3, selected only
+    const showAllSmallGroup = objects.length > 1 && objects.length <= 3;
+    const tagOffsets = new Array(objects.length).fill(0);
+    if (showAllSmallGroup) {
+      const pts = objects.map((o) => worldToCanvas(o.x, o.y, cssHeight, ppm, panX, panY));
+      for (let i = 1; i < pts.length; i++) {
+        for (let j = 0; j < i; j++) {
+          if (Math.abs(pts[i].cx - pts[j].cx) < 92 && Math.abs((pts[i].cy + tagOffsets[i]) - (pts[j].cy + tagOffsets[j])) < 24) {
+            tagOffsets[i] -= 24;
+          }
+        }
+      }
+    }
+
+    // Draw unselected balls first, selected ball last so its tag stays cleanly on top
+    const drawOrder = objects
+      .map((obj, idx) => ({ obj, idx }))
+      .sort((a, b) => (a.idx === selectedBallIndex ? 1 : b.idx === selectedBallIndex ? -1 : 0));
+
+    for (const { obj, idx } of drawOrder) {
+      const isSelected = idx === selectedBallIndex;
       drawPhysicsObject(ctx, obj, cssHeight, currentLesson, ppm, {
         panX,
         panY,
         showIndex,
         showLabel,
-        isSelected: idx === selectedBallIndex
+        showMultiTag: showIndex && (showAllSmallGroup || isSelected),
+        multiTagOffsetY: tagOffsets[idx],
+        isSelected
       });
-    });
+    }
+
+    if (envState.airDrag && envState.airDensity > 0 && !activeChallenge) {
+      drawWindIndicator(ctx, envState.windX, cssWidth);
+    }
   }
   endWorldClip(ctx);
 }
@@ -814,10 +1390,15 @@ function shouldAutoFinish() {
 
   if (currentLesson === "kinematics" || currentLesson === "forces") {
     if (simTime >= 15.0) return true;
-    const allOnGround = objects.every((o) => o.y - o.radius <= 0.02 && Math.abs(o.vy) < 0.15);
+    const tracked =
+      currentLesson === "kinematics" && envState.showGhost && envState.ghostMode !== "previous" && ghostObjects.length > 0 && !activeChallenge
+        ? [...objects, ...ghostObjects]
+        : objects;
+    const allOnGround = tracked.every((o) => o.y - o.radius <= 0.02 && Math.abs(o.vy) < 0.15);
     if (allOnGround) {
       if (coastStartTime === null) coastStartTime = simTime;
-      if (simTime - coastStartTime >= 2.5) return true;
+      const settleTime = currentLesson === "kinematics" ? 0.6 : 2.5;
+      if (simTime - coastStartTime >= settleTime) return true;
     } else {
       coastStartTime = null;
     }
@@ -836,16 +1417,36 @@ function tick(now) {
   lastTimestamp = now;
 
   if (isStarted && !isPaused && !isFinished && currentLesson) {
-    const params = readLessonParams(currentLesson);
+    const params = readLessonParams(currentLesson, envState);
+    const ghostMode = envState.ghostMode ?? "vacuum";
+    const ghostParams =
+      ghostMode === "earth"
+        ? {
+            ...params,
+            gravity: ENVIRONMENT_PRESETS.earth.gravity,
+            ...(currentLesson === "kinematics" ? { accelY: -ENVIRONMENT_PRESETS.earth.gravity } : {}),
+            airDrag: Boolean(envState.airDrag),
+            airDensity: envState.airDrag ? ENVIRONMENT_PRESETS.earth.airDensity : 0,
+            windX: envState.airDrag ? envState.windX : 0
+          }
+        : { ...params, airDrag: false, airDensity: 0, windX: 0 };
     accumulator += frameDt;
     while (accumulator >= FIXED_DT) {
       simTime += FIXED_DT;
       stepPhysics(objects, currentLesson, FIXED_DT, simTime, params);
+      if (ghostMode !== "previous" && ghostObjects.length > 0) {
+        stepPhysics(ghostObjects, currentLesson, FIXED_DT, simTime, ghostParams);
+      }
       accumulator -= FIXED_DT;
+    }
+
+    if (ghostMode === "previous") {
+      ghostObjects = getPreviousRunObjectsAtTime(simTime * 1000);
     }
 
     recordSnapshot();
     const activeBall = getSelectedBall();
+    const activeGhost = envState.showGhost ? (ghostObjects[selectedBallIndex] ?? ghostObjects[0] ?? null) : null;
     const eqParams = activeBall?.spawnParams ?? params;
     activeEquationGuide = updateEquationPanel(
       currentLesson,
@@ -854,10 +1455,11 @@ function tick(now) {
       activeBall,
       simTime,
       showFormulaGuide,
-      { isChallenge: Boolean(activeChallenge), isFinished }
+      { isChallenge: Boolean(activeChallenge), isFinished, airDrag: envState.airDrag }
     );
     renderScene();
     updateTelemetryReadout(activeBall, simTime);
+    updateDragDeltaBar(activeBall, activeGhost, currentLesson, envState, Boolean(activeChallenge), previousRunFrames.length > 0);
     updateMultiBallStats(objects, selectedBallIndex, currentLesson, handleSelectBall);
     drawTelemetryChart(chartCanvas, recordedFrames, currentLesson, -1, selectedBallIndex);
 
@@ -875,12 +1477,14 @@ function tick(now) {
 
     const frame = recordedFrames[replayIndex];
     objects = cloneObjectsForSnapshot(frame.objects);
+    ghostObjects = cloneObjectsForSnapshot(frame.ghosts ?? []);
 
     const slider = document.getElementById("replaySlider");
     if (slider) slider.value = String(replayIndex);
 
     const activeBall = getSelectedBall();
-    const params = activeBall?.spawnParams ?? (currentLesson ? readLessonParams(currentLesson) : {});
+    const activeGhost = envState.showGhost ? (ghostObjects[selectedBallIndex] ?? ghostObjects[0] ?? null) : null;
+    const params = activeBall?.spawnParams ?? (currentLesson ? readLessonParams(currentLesson, envState) : {});
     activeEquationGuide = updateEquationPanel(
       currentLesson,
       activeEquationId,
@@ -888,10 +1492,11 @@ function tick(now) {
       activeBall,
       frame.time / 1000,
       showFormulaGuide,
-      { isChallenge: Boolean(activeChallenge), isFinished }
+      { isChallenge: Boolean(activeChallenge), isFinished, airDrag: envState.airDrag }
     );
     renderScene();
     updateTelemetryReadout(activeBall, frame.time / 1000);
+    updateDragDeltaBar(activeBall, activeGhost, currentLesson, envState, Boolean(activeChallenge), previousRunFrames.length > 0);
     updateMultiBallStats(objects, selectedBallIndex, currentLesson, handleSelectBall);
     drawTelemetryChart(chartCanvas, recordedFrames, currentLesson, replayIndex, selectedBallIndex);
 
@@ -905,158 +1510,162 @@ function tick(now) {
   requestAnimationFrame(tick);
 }
 
-function downloadJson() {
-  if (recordedFrames.length === 0) return;
-  triggerDownload(
-    new Blob([JSON.stringify(recordedFrames, null, 2)], { type: "application/json" }),
-    `${currentLesson || "sim"}-replay.json`
-  );
+function handleDownloadWebm() {
+  if (isExportingWebm) return;
+  let prevObjects = [];
+  let prevGhosts = [];
+  let prevReplaying = false;
+  let prevPaused = false;
+
+  startWebmExport({
+    canvas,
+    recordedFrames,
+    currentLesson,
+    replaySpeed,
+    buttonEl: document.getElementById("exportWebmBtn"),
+    onBegin: () => {
+      prevObjects = cloneObjectsForSnapshot(objects);
+      prevGhosts = cloneObjectsForSnapshot(ghostObjects);
+      prevReplaying = isReplaying;
+      prevPaused = isPaused;
+      isExportingWebm = true;
+      isReplaying = false;
+      isPaused = true;
+    },
+    onFrame: (frame) => {
+      objects = cloneObjectsForSnapshot(frame.objects);
+      ghostObjects = cloneObjectsForSnapshot(frame.ghosts ?? []);
+      renderScene();
+    },
+    onEnd: () => {
+      isExportingWebm = false;
+      isReplaying = prevReplaying;
+      isPaused = prevPaused;
+      objects = prevObjects;
+      ghostObjects = prevGhosts;
+      renderScene();
+    }
+  });
 }
 
-function downloadCsv() {
-  if (recordedFrames.length === 0) return;
-  const isMultiBall = recordedFrames.some((f) => (f.objects?.length ?? 0) > 1);
-  const header = isMultiBall
-    ? "time_s,ball_num,x_m,height_m,vx_ms,vy_ms,speed_ms,pe_j,ke_j,total_e_j,energy_lost_j"
-    : "time_s,x_m,height_m,vx_ms,vy_ms,speed_ms,pe_j,ke_j,total_e_j,energy_lost_j";
-  const rows = [];
-  for (const f of recordedFrames) {
-    const timeStr = (f.time / 1000).toFixed(3);
-    const list = isMultiBall ? (f.objects ?? []) : [f.objects?.[0]];
-    list.forEach((obj, idx) => {
-      if (!obj) return;
-      const t = computeTelemetry(obj);
-      const cols = [
-        timeStr,
-        ...(isMultiBall ? [String(obj.ballNum ?? idx + 1)] : []),
-        t.x.toFixed(4),
-        t.height.toFixed(4),
-        t.vx.toFixed(4),
-        t.vy.toFixed(4),
-        t.speed.toFixed(4),
-        t.pe.toFixed(4),
-        t.ke.toFixed(4),
-        t.totalE.toFixed(4),
-        t.energyLost.toFixed(4)
-      ];
-      rows.push(cols.join(","));
+function loadExperimentState(spec) {
+  if (!spec || !LESSON_CONFIG[spec.lesson]) return false;
+  const rawEnv = spec.env ?? {};
+  const planet = ENVIRONMENT_PRESETS[rawEnv.planet];
+  const firstBall = Array.isArray(spec.balls) && spec.balls.length > 0 ? spec.balls[0] : {};
+  const firstPreset = OBJECT_PRESETS[firstBall.objectPreset ?? rawEnv.objectPreset] ?? OBJECT_PRESETS.custom;
+
+  envState = {
+    planet: planet ? planet.id : (rawEnv.planet === "custom" ? "custom" : "earth"),
+    airDensity: Number.isFinite(Number(rawEnv.airDensity))
+      ? Math.max(0, Number(rawEnv.airDensity))
+      : (planet ? planet.airDensity : ENVIRONMENT_PRESETS.earth.airDensity),
+    objectPreset: firstPreset.id,
+    massOverride: firstPreset.mass,
+    physRadius: Number(firstBall.physRadius ?? firstPreset.physRadius),
+    dragCoeff: Number(firstBall.dragCoeff ?? firstPreset.dragCoeff),
+    airDrag: Boolean(rawEnv.airDrag),
+    showGhost: Boolean(rawEnv.showGhost),
+    ghostMode: ["vacuum", "earth", "previous"].includes(rawEnv.ghostMode) ? rawEnv.ghostMode : "vacuum",
+    windX: Number.isFinite(Number(rawEnv.windX)) ? Math.max(-20, Math.min(20, Number(rawEnv.windX))) : 0
+  };
+
+  const ballSpecs = Array.isArray(spec.balls) && spec.balls.length > 0 ? spec.balls.slice(0, MAX_BALLS) : null;
+  const firstOverrides = ballSpecs ? resolveBallSpec(ballSpecs[0], envState) : null;
+  switchLesson(spec.lesson, firstOverrides, null);
+
+  if (ballSpecs) {
+    const built = ballSpecs.map((bSpec, i) => {
+      const merged = resolveBallSpec(bSpec, envState);
+      const obj = createPhysicsObject(spec.lesson, merged);
+      obj.ballNum = i + 1;
+      obj.spawnParams = { ...merged };
+      if (i > 0) {
+        obj.customPalette = EXTRA_BALL_PALETTES[(i - 1) % EXTRA_BALL_PALETTES.length];
+      }
+      return obj;
     });
+    objects = built;
+    selectedBallIndex = 0;
+    initialObjects = cloneObjectsForSnapshot(objects);
+    rebuildGhosts();
+    syncSliderInputs(spec.lesson, objects[0].spawnParams);
+    fitAllObjects(false);
+    updateUIState();
+    renderScene();
   }
-  triggerDownload(new Blob([[header, ...rows].join("\n")], { type: "text/csv" }), `${currentLesson || "sim"}-telemetry.csv`);
+  return true;
 }
 
-function downloadWebm() {
-  if (recordedFrames.length === 0 || isExportingWebm) return;
-  if (!canvas.captureStream || typeof MediaRecorder === "undefined") {
-    alert("WebM video export is not supported in this browser. Try JSON or CSV export instead.");
-    return;
-  }
-
-  const mimeCandidates = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
-  const supportedMime =
-    typeof MediaRecorder.isTypeSupported === "function"
-      ? mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m))
-      : "video/webm";
-
-  if (!supportedMime) {
-    alert("WebM video export is not supported in this browser. Try JSON or CSV export instead.");
-    return;
-  }
-
-  const webmBtn = document.getElementById("exportWebmBtn");
-  const prevLabel = webmBtn?.textContent ?? "Video (.webm)";
-  const prevObjects = cloneObjectsForSnapshot(objects);
-  const prevReplaying = isReplaying;
-  const prevPaused = isPaused;
-
-  isExportingWebm = true;
-  isReplaying = false;
-  isPaused = true;
-  if (webmBtn) {
-    webmBtn.disabled = true;
-    webmBtn.textContent = "Exporting...";
-  }
-
-  const finishExport = (shouldDownload, chunks) => {
-    isExportingWebm = false;
-    isReplaying = prevReplaying;
-    isPaused = prevPaused;
-    objects = prevObjects;
-    renderScene();
-    if (webmBtn) {
-      webmBtn.disabled = false;
-      webmBtn.textContent = prevLabel;
-    }
-    if (shouldDownload && chunks.length > 0) {
-      triggerDownload(new Blob(chunks, { type: "video/webm" }), `${currentLesson || "sim"}-replay.webm`);
-    }
+function resolveBallSpec(bSpec, env) {
+  const preset = OBJECT_PRESETS[bSpec?.objectPreset] ?? OBJECT_PRESETS.custom;
+  const out = {
+    ...bSpec,
+    airDrag: env.airDrag,
+    airDensity: env.airDensity,
+    windX: env.windX,
+    objectPreset: preset.id,
+    physRadius: Number(bSpec?.physRadius ?? preset.physRadius),
+    dragCoeff: Number(bSpec?.dragCoeff ?? preset.dragCoeff)
   };
+  if (out.mass === undefined && preset.mass !== null) out.mass = preset.mass;
+  if (out.restitution === undefined && preset.restitution !== null) out.restitution = preset.restitution;
+  return out;
+}
 
-  let recorder;
-  const chunks = [];
+function getCurrentExperimentSnapshot() {
+  const source = initialObjects.length > 0 ? initialObjects : objects;
+  return {
+    lesson: currentLesson,
+    env: {
+      planet: envState.planet,
+      airDensity: envState.airDensity,
+      airDrag: envState.airDrag,
+      showGhost: envState.showGhost,
+      ghostMode: envState.ghostMode,
+      windX: envState.windX
+    },
+    balls: source.map((o) => ({ ...(o.spawnParams ?? extractParamsFromObject(o)) }))
+  };
+}
+
+let shareResetTimer = null;
+async function handleShareExperiment() {
+  if (!currentLesson || objects.length === 0) return;
+  const snapshot = getCurrentExperimentSnapshot();
+  const shareUrl = buildShareUrl(snapshot);
   try {
-    const stream = canvas.captureStream(60);
-    recorder = new MediaRecorder(stream, { mimeType: supportedMime });
+    window.history.replaceState(null, "", shareUrl);
   } catch {
-    finishExport(false, chunks);
-    alert("Could not start WebM video recording in this browser. Try JSON or CSV export instead.");
-    return;
+    // Ignore history restrictions in sandboxed iframes
   }
-
-  recorder.ondataavailable = (e) => {
-    if (e.data.size > 0) chunks.push(e.data);
-  };
-  recorder.onerror = () => finishExport(false, chunks);
-  recorder.onstop = () => finishExport(true, chunks);
-
-  let idx = 0;
-  let startTs = null;
-  recorder.start();
-
-  const renderExportFrame = (ts) => {
-    if (!isExportingWebm) return;
-    if (!startTs) startTs = ts;
-    const elapsed = (ts - startTs) * replaySpeed;
-    while (idx < recordedFrames.length - 1 && recordedFrames[idx + 1].time <= elapsed) {
-      idx++;
-    }
-    objects = cloneObjectsForSnapshot(recordedFrames[idx].objects);
-    renderScene();
-    if (idx < recordedFrames.length - 1) {
-      requestAnimationFrame(renderExportFrame);
-    } else {
-      setTimeout(() => {
-        if (recorder.state !== "inactive") recorder.stop();
-      }, 120);
-    }
-  };
-  requestAnimationFrame(renderExportFrame);
-}
-
-function triggerDownload(blob, filename) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  const copied = await copyTextToClipboard(shareUrl);
+  const labelEl = document.getElementById("shareBtnLabel");
+  if (labelEl) {
+    labelEl.textContent = copied ? "Copied!" : "Link Ready";
+    clearTimeout(shareResetTimer);
+    shareResetTimer = setTimeout(() => {
+      labelEl.textContent = "Share";
+    }, 1800);
+  }
 }
 
 document.querySelectorAll("#nav button").forEach((btn) => {
-  btn.addEventListener("click", () => switchLesson(btn.dataset.lesson));
+  btn.addEventListener("click", () => {
+    setActiveDemo("");
+    switchLesson(btn.dataset.lesson);
+  });
 });
 
 canvas.addEventListener("pointerdown", handleCanvasPointerDown);
 window.addEventListener("pointermove", handleCanvasPointerMove);
 window.addEventListener("pointerup", handleCanvasPointerUp);
 canvas.addEventListener("wheel", (e) => {
-  if (!e.ctrlKey && !e.metaKey) return;
   e.preventDefault();
   const rect = canvas.getBoundingClientRect();
-  const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-  setZoom(zoom * factor, e.clientX - rect.left);
+  const step = Math.min(0.22, Math.max(0.05, Math.abs(e.deltaY) * 0.0015));
+  const factor = e.deltaY < 0 ? 1 + step : 1 / (1 + step);
+  setZoom(zoom * factor, e.clientX - rect.left, true, e.clientY - rect.top);
 }, { passive: false });
 
 document.getElementById("zoomInBtn")?.addEventListener("click", () => setZoom(zoom * 1.25));
@@ -1073,6 +1682,153 @@ document.getElementById("zoomFitBtn")?.addEventListener("click", () => {
     fitAllObjects(true);
   } else {
     updateZoomButtonsUI();
+  }
+});
+
+let isPipActive = false;
+let pipPos = { left: null, top: null };
+let pipSize = { width: null };
+let pipDrag = null;
+let pipResize = null;
+
+function applyPipSize() {
+  const wrapper = document.getElementById("canvasWrapper");
+  if (!wrapper || !isPipActive || pipSize.width === null) return;
+  const maxW = Math.min(620, window.innerWidth - 16);
+  const clampedW = Math.max(245, Math.min(maxW, pipSize.width));
+  pipSize.width = clampedW;
+  const canvasH = Math.max(125, Math.min(Math.round(clampedW * 0.56), window.innerHeight - 80));
+  wrapper.style.width = `${clampedW}px`;
+  canvas.style.height = `${canvasH}px`;
+}
+
+function clampPipPosition(left, top) {
+  const wrapper = document.getElementById("canvasWrapper");
+  const w = wrapper?.offsetWidth || 270;
+  const h = wrapper?.offsetHeight || 190;
+  const pad = 8;
+  return {
+    left: Math.max(pad, Math.min(window.innerWidth - w - pad, left)),
+    top: Math.max(pad, Math.min(window.innerHeight - h - pad, top))
+  };
+}
+
+function applyPipPosition() {
+  const wrapper = document.getElementById("canvasWrapper");
+  if (!wrapper || !isPipActive) return;
+  if (pipPos.left === null || pipPos.top === null) {
+    const w = wrapper.offsetWidth || 270;
+    pipPos = clampPipPosition(window.innerWidth - w - 12, 12);
+  } else {
+    pipPos = clampPipPosition(pipPos.left, pipPos.top);
+  }
+  wrapper.style.left = `${pipPos.left}px`;
+  wrapper.style.top = `${pipPos.top}px`;
+}
+
+function syncPipPlaybackButton() {
+  const pipPlayBtn = document.getElementById("pipPlayBtn");
+  const startLabel = document.getElementById("startBtnLabel");
+  const startBtn = document.getElementById("startBtn");
+  if (pipPlayBtn && startLabel) {
+    const txt = startLabel.textContent || "Play";
+    pipPlayBtn.textContent = txt === "Play Again" ? "Again" : txt === "Resume Replay" ? "Resume" : txt === "Pause Replay" ? "Pause" : txt;
+    pipPlayBtn.disabled = Boolean(startBtn?.disabled);
+  }
+}
+
+function setPipMode(nextActive) {
+  isPipActive = Boolean(nextActive);
+  const wrapper = document.getElementById("canvasWrapper");
+  const pipHeader = document.getElementById("pipHeader");
+  const pipResizeHandle = document.getElementById("pipResizeHandle");
+  const placeholder = document.getElementById("canvasPipPlaceholder");
+  const pinBtn = document.getElementById("pinCanvasBtn");
+
+  if (wrapper) {
+    wrapper.classList.toggle("is-pip", isPipActive);
+    if (!isPipActive) {
+      wrapper.style.left = "";
+      wrapper.style.top = "";
+      wrapper.style.width = "";
+      canvas.style.height = "";
+    }
+  }
+  if (pipHeader) pipHeader.classList.toggle("hidden", !isPipActive);
+  if (pipResizeHandle) pipResizeHandle.classList.toggle("hidden", !isPipActive);
+  if (placeholder) placeholder.classList.toggle("hidden", !isPipActive);
+  if (pinBtn) {
+    pinBtn.classList.toggle("active", isPipActive);
+    pinBtn.setAttribute("aria-pressed", String(isPipActive));
+  }
+
+  if (isPipActive) {
+    autoFit = true;
+    updateZoomButtonsUI();
+    requestAnimationFrame(() => {
+      applyPipSize();
+      applyPipPosition();
+      resizeCanvas();
+      syncPipPlaybackButton();
+    });
+  } else {
+    requestAnimationFrame(() => resizeCanvas());
+  }
+}
+
+document.getElementById("pinCanvasBtn")?.addEventListener("click", () => setPipMode(!isPipActive));
+document.getElementById("pipCloseBtn")?.addEventListener("click", () => setPipMode(false));
+document.getElementById("dockCanvasBtn")?.addEventListener("click", () => setPipMode(false));
+document.getElementById("pipZoomOutBtn")?.addEventListener("click", () => setZoom(zoom / 1.25));
+document.getElementById("pipZoomInBtn")?.addEventListener("click", () => setZoom(zoom * 1.25));
+document.getElementById("pipFitBtn")?.addEventListener("click", () => {
+  autoFit = !autoFit;
+  if (autoFit) fitAllObjects(true);
+  else updateZoomButtonsUI();
+});
+document.getElementById("pipPlayBtn")?.addEventListener("click", toggleStartPause);
+document.getElementById("pipResetBtn")?.addEventListener("click", () => document.getElementById("resetBtn")?.click());
+
+const pipHeaderEl = document.getElementById("pipHeader");
+pipHeaderEl?.addEventListener("pointerdown", (e) => {
+  if (e.target.closest("button")) return;
+  const wrapper = document.getElementById("canvasWrapper");
+  if (!wrapper || !isPipActive) return;
+  const rect = wrapper.getBoundingClientRect();
+  pipDrag = { offsetX: e.clientX - rect.left, offsetY: e.clientY - rect.top };
+  pipHeaderEl.setPointerCapture?.(e.pointerId);
+});
+const pipResizeEl = document.getElementById("pipResizeHandle");
+pipResizeEl?.addEventListener("pointerdown", (e) => {
+  const wrapper = document.getElementById("canvasWrapper");
+  if (!wrapper || !isPipActive) return;
+  e.preventDefault();
+  e.stopPropagation();
+  pipResize = { startX: e.clientX, startW: wrapper.offsetWidth };
+  pipResizeEl.setPointerCapture?.(e.pointerId);
+});
+
+window.addEventListener("pointermove", (e) => {
+  if (pipResize && isPipActive) {
+    pipSize.width = pipResize.startW + (e.clientX - pipResize.startX);
+    applyPipSize();
+    applyPipPosition();
+    resizeCanvas();
+    return;
+  }
+  if (!pipDrag || !isPipActive) return;
+  pipPos = clampPipPosition(e.clientX - pipDrag.offsetX, e.clientY - pipDrag.offsetY);
+  applyPipPosition();
+});
+window.addEventListener("pointerup", () => {
+  pipDrag = null;
+  pipResize = null;
+});
+window.addEventListener("resize", () => {
+  if (isPipActive) {
+    applyPipSize();
+    applyPipPosition();
+    resizeCanvas();
   }
 });
 document.getElementById("startBtn")?.addEventListener("click", toggleStartPause);
@@ -1115,6 +1871,7 @@ document.getElementById("replaySlider")?.addEventListener("input", (e) => {
   replayIndex = idx;
   replayElapsedMs = recordedFrames[idx].time;
   objects = cloneObjectsForSnapshot(recordedFrames[idx].objects);
+  ghostObjects = cloneObjectsForSnapshot(recordedFrames[idx].ghosts ?? []);
   renderScene();
   updateUIState();
 });
@@ -1125,9 +1882,24 @@ document.getElementById("showFormulaGuideToggle")?.addEventListener("change", (e
   renderScene();
 });
 
-document.getElementById("exportJsonBtn")?.addEventListener("click", downloadJson);
-document.getElementById("exportCsvBtn")?.addEventListener("click", downloadCsv);
-document.getElementById("exportWebmBtn")?.addEventListener("click", downloadWebm);
+document.getElementById("exportJsonBtn")?.addEventListener("click", () => downloadJson(recordedFrames, currentLesson));
+document.getElementById("exportCsvBtn")?.addEventListener("click", () => downloadCsv(recordedFrames, currentLesson));
+document.getElementById("exportWebmBtn")?.addEventListener("click", handleDownloadWebm);
+
+document.getElementById("demoPresetSelect")?.addEventListener("change", (e) => {
+  const demoId = e.target.value;
+  if (!demoId) {
+    setActiveDemo("");
+    return;
+  }
+  const demo = DEMO_PRESETS[demoId];
+  if (demo) {
+    loadExperimentState(demo);
+    setActiveDemo(demoId);
+  }
+});
+
+document.getElementById("shareBtn")?.addEventListener("click", handleShareExperiment);
 
 const helpModal = document.getElementById("helpModal");
 document.getElementById("helpBtn")?.addEventListener("click", () => {
@@ -1165,6 +1937,13 @@ window.addEventListener("keydown", (e) => {
   if (helpModal?.open) return;
   const tag = document.activeElement?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === "z" || e.key === "Z")) {
+    e.preventDefault();
+    handleUndo();
+    return;
+  }
+
   if (e.metaKey || e.ctrlKey || e.altKey) return;
 
   if (e.code === "Space") {
@@ -1197,6 +1976,9 @@ applyTheme(localStorage.getItem("theme") === "dark" ? "dark" : "light");
 updateNavScrollHints();
 
 resizeCanvas();
-const savedLesson = localStorage.getItem("currentLesson");
-switchLesson(LESSON_CONFIG[savedLesson] ? savedLesson : "freefall");
+const sharedExperiment = readExperimentFromSearch();
+if (!sharedExperiment || !loadExperimentState(sharedExperiment)) {
+  const savedLesson = localStorage.getItem("currentLesson");
+  switchLesson(LESSON_CONFIG[savedLesson] ? savedLesson : "freefall");
+}
 requestAnimationFrame(tick);

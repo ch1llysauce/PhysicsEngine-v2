@@ -3,6 +3,61 @@
  * and analytical visual guides for canvas rendering.
  */
 
+import { computeAirDragForce, computeTerminalVelocity } from "./physics.js";
+
+export const AIR_DRAG_EQUATION = {
+  id: "air-drag",
+  name: "Air Drag & Terminal Velocity",
+  symbolic: "Fd = ½ρCdAv²,  vt = √(2mg / ρCdA)",
+  latex: String.raw`F_d = \frac{1}{2}\rho C_d A v_{\text{rel}}^2,\quad v_t = \sqrt{\frac{2mg}{\rho C_d A}}`,
+  evaluate(params, obj) {
+    const rho = Math.max(0, Number(obj?.airDensity ?? params.airDensity ?? 1.225));
+    const cd = Math.max(0, Number(obj?.dragCoeff ?? params.dragCoeff ?? 0.47));
+    const rPhys = Math.max(0.005, Number(obj?.physRadius ?? params.physRadius ?? 0.1));
+    const area = Math.PI * rPhys * rPhys;
+    const mass = Math.max(0.001, Number(obj?.mass ?? params.mass ?? 1));
+    const g = Math.max(0.1, Number(obj?.gravity ?? params.gravity ?? Math.abs(Number(params.accelY ?? 9.8)) ?? 9.8));
+    const windX = Number(obj?.windX ?? params.windX ?? 0);
+
+    const probe = obj ?? {
+      vx: Number(params.initVelX ?? 0),
+      vy: Number(params.initVelY ?? params.initVel ?? 0),
+      airDrag: true,
+      airDensity: rho,
+      dragCoeff: cd,
+      physRadius: rPhys,
+      mass,
+      gravity: g,
+      windX
+    };
+    const drag = computeAirDragForce({ ...probe, airDrag: true });
+    const vt = computeTerminalVelocity({ ...probe, airDensity: rho, dragCoeff: cd, physRadius: rPhys, mass, gravity: g });
+    const vtStr = Number.isFinite(vt) ? `${vt.toFixed(1)} m/s` : "∞ (Vacuum)";
+    const fdStr = drag.mag < 0.01 && drag.mag > 0 ? drag.mag.toFixed(4) : drag.mag.toFixed(2);
+
+    if (rho <= 0) {
+      return {
+        substituted: `ρ = 0.000 kg/m³ (Vacuum) -> Fd = 0.00 N`,
+        substitutedLatex: String.raw`\rho = 0.000\text{ kg/m}^3\;\text{(Vacuum)},\quad F_d = 0.00\text{ N}`,
+        result: "Vacuum (No Drag)",
+        guide: null
+      };
+    }
+
+    return {
+      substituted: `Fd = ½(${rho.toFixed(3)})(${cd.toFixed(2)})(${area.toFixed(4)})(${drag.relSpeed.toFixed(2)})², m = ${mass < 0.1 ? mass.toFixed(4) : mass.toFixed(2)} kg`,
+      substitutedLatex: String.raw`F_d = \frac{1}{2}(${rho.toFixed(3)})(${cd.toFixed(2)})(${area.toFixed(4)})(${drag.relSpeed.toFixed(2)})^2,\quad v_t = ${Number.isFinite(vt) ? vt.toFixed(1) : String.raw`\infty`}\text{ m/s}`,
+      result: `Fd = ${fdStr} N · vt = ${vtStr}`,
+      guide: null
+    };
+  }
+};
+
+export function getEquationsForLesson(lesson, airDrag = false) {
+  const base = LESSON_EQUATIONS[lesson] ?? [];
+  return airDrag ? [...base, AIR_DRAG_EQUATION] : base;
+}
+
 export const LESSON_EQUATIONS = {
   freefall: [
     {

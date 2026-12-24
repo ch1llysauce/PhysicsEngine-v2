@@ -29,7 +29,7 @@ Open `http://localhost:5501` in your browser.
 - **Challenge Mode**: Randomized targets with parameter highlighting and pass/miss feedback (visual guides stay hidden until the run finishes).
 - **Equations & Live Computation**: Interactive KaTeX formulas with live numerical substitution, highlighted computed results, and toggleable canvas guides.
 - **Multi-Ball & Collisions**: Spawn up to 10 balls, randomize scenes, click any ball to inspect or edit it, and observe elastic/inelastic collisions.
-- **Camera, Replay & Export**: Zoom (`+ / -`, `Ctrl + Scroll`), pan, Auto Fit, frame scrubber with playback speed (`0.5x`, `1x`, `2x`), and JSON / CSV / WebM export.
+- **Camera, Replay & Export**: Scroll-wheel cursor zoom, `+ / -`, pan, Auto Fit, frame scrubber with playback speed (`0.5x`, `1x`, `2x`), and JSON / CSV / WebM export.
 - **Light & Dark Mode**: Warm-paper light theme and carbon-graphite dark theme aligned with `HIG.md`.
 
 ## Keyboard Shortcuts
@@ -37,7 +37,8 @@ Open `http://localhost:5501` in your browser.
 - `Space`: Play / Pause / Resume
 - `R`: Reset / Try Again
 - `F`: Toggle Auto Fit camera
-- `Ctrl + Scroll`: Cursor-anchored zoom on the canvas
+- `Ctrl + Z`: Undo last parameter, preset, or multi-ball edit
+- `Scroll Wheel` (on canvas): Cursor-anchored zoom in / out
 
 ## Project Structure
 
@@ -48,8 +49,9 @@ Frontend/
   physics.js      Pure SI-unit physics engine (Velocity Verlet, collisions, telemetry)
   equations.js    Per-lesson LaTeX formulas, live substitution, and canvas guides
   draw.js         HiDPI canvas renderer, vectors, overlays, and live telemetry chart
-  ui.js           Lesson configs, challenge generator, DOM controls, and readouts
-  main.js         Simulation loop, camera state, replay, and export coordination
+  ui.js           Lesson configs, presets, challenge generator, DOM controls, and readouts
+  export.js       JSON/CSV/WebM export and shareable experiment URL helpers
+  main.js         Simulation loop, camera state, ghost sync, and replay coordination
   api.js          Backend HTTP client (Phase 3)
 
 Backend/          Python API and ML surrogate pipeline (Phase 3)
@@ -63,10 +65,11 @@ HIG.md            Human Interface Guidelines for the simulator UI
 - Predict Mode, Challenge Mode, Multi-ball collisions, Replay scrubber, and JSON/CSV/WebM export.
 - Live LaTeX equations with highlighted computation readouts, live telemetry graphs, and Light/Dark themes.
 
-### Phase 2: Textbook Ideal vs. Real World (Next)
+### Phase 2: Textbook Ideal vs. Real World (Complete)
 - Toggleable air resistance (quadratic drag `Fd = 0.5 * rho * Cd * A * v^2`) and wind controls.
 - Environment presets (Earth, Moon, Mars, Jupiter) and object presets (Bowling Ball, Basketball, Tennis Ball, Ping-Pong Ball).
 - Ideal vs. Reality ghost ball overlay comparing textbook vacuum motion against real drag trajectories.
+- 1-click Demo experiments (Apollo 15 Moon/Earth drops, Tennis Serve vs. Headwind, Mars Low-Gravity Arc) and shareable experiment URLs (`?exp=...`).
 
 ### Phase 3: Backend API & ML Surrogate Lab (Planned)
 - Train and validate `Backend/models/ml_model.pkl` on simulated physics trajectories (including air drag cases with no simple closed-form formula).

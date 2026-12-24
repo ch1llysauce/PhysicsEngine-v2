@@ -36,6 +36,45 @@ const LESSON_COLORS = {
   workEnergy: { hi: "#3b9d5e", fill: "#15803d", stroke: "#166534", trail: "rgba(21, 128, 61, 0.32)" }
 };
 
+const PRESET_VISUALS = {
+  bowling: {
+    label: "Bowling",
+    hi: "#475569",
+    fill: "#1e293b",
+    stroke: "#0f172a",
+    trail: "rgba(51, 65, 85, 0.4)",
+    scale: 1.12,
+    textFg: "#f8fafc"
+  },
+  basketball: {
+    label: "Basketball",
+    hi: "#fb923c",
+    fill: "#ea580c",
+    stroke: "#9a3412",
+    trail: "rgba(234, 88, 12, 0.36)",
+    scale: 1.04,
+    textFg: "#ffffff"
+  },
+  tennis: {
+    label: "Tennis",
+    hi: "#d9f99d",
+    fill: "#84cc16",
+    stroke: "#4d7c0f",
+    trail: "rgba(101, 163, 13, 0.38)",
+    scale: 0.86,
+    textFg: "#1a2e05"
+  },
+  pingpong: {
+    label: "Ping-Pong",
+    hi: "#ffffff",
+    fill: "#f8fafc",
+    stroke: "#64748b",
+    trail: "rgba(100, 116, 139, 0.4)",
+    scale: 0.72,
+    textFg: "#0f172a"
+  }
+};
+
 function isDarkMode() {
   return typeof document !== "undefined" && document.documentElement.dataset.theme === "dark";
 }
@@ -151,11 +190,14 @@ export function drawEnvironment(ctx, cssWidth, cssHeight, ppm = PIXELS_PER_METER
 /**
  * Draws strobe trail dots & path for an object.
  */
-export function drawTrail(ctx, obj, cssHeight, lesson, ppm = PIXELS_PER_METER, panX = 0, panY = 0) {
+export function drawTrail(ctx, obj, cssHeight, lesson, ppm = PIXELS_PER_METER, panX = 0, panY = 0, options = {}) {
   const trail = obj.trail;
   if (!trail || trail.length < 2) return;
 
-  const palette = obj.customPalette ?? LESSON_COLORS[lesson] ?? LESSON_COLORS.freefall;
+  const { isGhost = false } = options;
+  const dark = isDarkMode();
+  const presetVis = PRESET_VISUALS[obj.objectPreset] ?? null;
+  const palette = presetVis ?? obj.customPalette ?? LESSON_COLORS[lesson] ?? LESSON_COLORS.freefall;
 
   ctx.beginPath();
   trail.forEach((pt, idx) => {
@@ -163,11 +205,15 @@ export function drawTrail(ctx, obj, cssHeight, lesson, ppm = PIXELS_PER_METER, p
     if (idx === 0) ctx.moveTo(cx, cy);
     else ctx.lineTo(cx, cy);
   });
-  ctx.strokeStyle = palette.trail;
-  ctx.lineWidth = 2;
-  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = isGhost
+    ? (dark ? "rgba(148, 163, 184, 0.42)" : "rgba(100, 116, 139, 0.42)")
+    : palette.trail;
+  ctx.lineWidth = isGhost ? 1.6 : 2;
+  ctx.setLineDash(isGhost ? [3, 4] : [4, 4]);
   ctx.stroke();
   ctx.setLineDash([]);
+
+  if (isGhost) return;
 
   trail.forEach((pt, idx) => {
     const alpha = 0.25 + (idx / trail.length) * 0.6;
@@ -180,16 +226,46 @@ export function drawTrail(ctx, obj, cssHeight, lesson, ppm = PIXELS_PER_METER, p
 }
 
 /**
+ * Draws a subtle canvas HUD pill indicating active horizontal wind speed & direction.
+ */
+export function drawWindIndicator(ctx, windX, cssWidth) {
+  if (!Number.isFinite(windX) || Math.abs(windX) < 0.1) return;
+  const dark = isDarkMode();
+  const arrow = windX > 0 ? "→" : "←";
+  const sign = windX > 0 ? "+" : "";
+  const label = `Wind ${arrow} ${sign}${windX.toFixed(1)} m/s`;
+  drawPillTag(ctx, label, ORIGIN_X + 10, 20, {
+    bg: dark ? "rgba(30, 41, 59, 0.9)" : "rgba(241, 245, 249, 0.95)",
+    fg: dark ? "#93c5fd" : "#1e3a8a",
+    align: "left",
+    maxW: cssWidth
+  });
+}
+
+/**
  * Draws a physics object, its velocity/force vectors, and a clean non-overlapping pill tag.
  */
 export function drawPhysicsObject(ctx, obj, cssHeight, lesson, ppm = PIXELS_PER_METER, options = {}) {
-  const { isGhost = false, showLabel = true, showIndex = false, isSelected = false, panX = 0, panY = 0 } = options;
+  const {
+    isGhost = false,
+    showLabel = true,
+    showMultiTag = false,
+    multiTagOffsetY = 0,
+    showGhostTag = false,
+    ghostTagText = "Ideal",
+    showIndex = false,
+    isSelected = false,
+    panX = 0,
+    panY = 0
+  } = options;
   const { cx, cy } = worldToCanvas(obj.x, obj.y, cssHeight, ppm, panX, panY);
-  const rPx = Math.max(5, obj.radius * ppm);
-  const palette = obj.customPalette ?? LESSON_COLORS[lesson] ?? LESSON_COLORS.freefall;
+  const presetVis = PRESET_VISUALS[obj.objectPreset] ?? null;
+  const visScale = presetVis && !isGhost ? presetVis.scale : 1;
+  const rPx = Math.max(5.5, obj.radius * ppm * visScale);
+  const palette = presetVis ?? obj.customPalette ?? LESSON_COLORS[lesson] ?? LESSON_COLORS.freefall;
 
   ctx.save();
-  if (isGhost) ctx.globalAlpha = 0.35;
+  if (isGhost) ctx.globalAlpha = 0.42;
 
   // Dynamic ground shadow scaling with height above ground
   if (!isGhost) {
@@ -205,30 +281,116 @@ export function drawPhysicsObject(ctx, obj, cssHeight, lesson, ppm = PIXELS_PER_
     }
   }
 
-  // 3D-shaded sphere body
-  const grad = ctx.createRadialGradient(
-    cx - rPx * 0.32,
-    cy - rPx * 0.35,
-    rPx * 0.12,
-    cx,
-    cy,
-    rPx
-  );
-  grad.addColorStop(0, palette.hi);
-  grad.addColorStop(0.7, palette.fill);
-  grad.addColorStop(1, palette.stroke);
-
+  // 3D-shaded sphere body (or translucent dashed outline for Ideal Ghost)
   ctx.beginPath();
   ctx.arc(cx, cy, rPx, 0, Math.PI * 2);
-  ctx.fillStyle = grad;
-  ctx.fill();
-  ctx.lineWidth = 1.5;
-  ctx.strokeStyle = palette.stroke;
-  ctx.stroke();
+  if (isGhost) {
+    const dark = isDarkMode();
+    ctx.fillStyle = dark ? "rgba(148, 163, 184, 0.28)" : "rgba(100, 116, 139, 0.22)";
+    ctx.fill();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = dark ? "#cbd5e1" : "#475569";
+    ctx.setLineDash([4, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else {
+    const grad = ctx.createRadialGradient(
+      cx - rPx * 0.32,
+      cy - rPx * 0.35,
+      rPx * 0.12,
+      cx,
+      cy,
+      rPx
+    );
+    grad.addColorStop(0, palette.hi);
+    grad.addColorStop(0.7, palette.fill);
+    grad.addColorStop(1, palette.stroke);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = palette.stroke;
+    ctx.stroke();
 
-  if (showIndex && obj.ballNum && rPx >= 9) {
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "700 11px ui-monospace, SFMono-Regular, monospace";
+    // Subtle sport-ball markings so preset balls are immediately recognizable
+    if (presetVis && rPx >= 8) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, rPx - 0.8, 0, Math.PI * 2);
+      ctx.clip();
+
+      if (obj.objectPreset === "bowling") {
+        ctx.fillStyle = "#020617";
+        const holeR = Math.max(1.2, rPx * 0.12);
+        const holes = [
+          [-0.24, -0.26],
+          [0.06, -0.32],
+          [-0.08, -0.04]
+        ];
+        for (const [hx, hy] of holes) {
+          ctx.beginPath();
+          ctx.arc(cx + hx * rPx, cy + hy * rPx, holeR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (obj.objectPreset === "basketball") {
+        ctx.strokeStyle = "rgba(67, 20, 7, 0.55)";
+        ctx.lineWidth = Math.max(1, rPx * 0.08);
+        ctx.beginPath();
+        ctx.moveTo(cx - rPx, cy);
+        ctx.lineTo(cx + rPx, cy);
+        ctx.moveTo(cx, cy - rPx);
+        ctx.lineTo(cx, cy + rPx);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx - rPx * 0.88, cy, rPx * 0.72, -0.7, 0.7);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx + rPx * 0.88, cy, rPx * 0.72, Math.PI - 0.7, Math.PI + 0.7);
+        ctx.stroke();
+      } else if (obj.objectPreset === "tennis") {
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+        ctx.lineWidth = Math.max(1.1, rPx * 0.1);
+        ctx.beginPath();
+        ctx.arc(cx - rPx * 0.78, cy, rPx * 0.62, -0.85, 0.85);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx + rPx * 0.78, cy, rPx * 0.62, Math.PI - 0.85, Math.PI + 0.85);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  const cssW = ctx.canvas.clientWidth || 800;
+  const inView =
+    cx + rPx >= ORIGIN_X &&
+    cx - rPx <= cssW &&
+    cy + rPx >= 0 &&
+    cy - rPx <= cssHeight - GROUND_OFFSET_Y;
+
+  if (isGhost && showGhostTag && inView) {
+    ctx.globalAlpha = 0.9;
+    const dark = isDarkMode();
+    const tagBg = dark ? "rgba(51, 65, 85, 0.88)" : "rgba(71, 85, 105, 0.85)";
+    if (lesson === "freefall" || lesson === "workEnergy") {
+      drawPillTag(ctx, ghostTagText, cx - rPx - 8, cy, {
+        bg: tagBg,
+        fg: "#f8fafc",
+        align: "right",
+        maxW: cssW
+      });
+    } else {
+      drawPillTag(ctx, ghostTagText, cx, Math.max(18, cy - rPx - 14), {
+        bg: tagBg,
+        fg: "#f8fafc",
+        align: "center",
+        maxW: cssW
+      });
+    }
+  }
+
+  if (showIndex && obj.ballNum && rPx >= 6.5) {
+    ctx.fillStyle = presetVis?.textFg ?? "#ffffff";
+    ctx.font = rPx >= 9 ? "700 10px ui-monospace, SFMono-Regular, monospace" : "700 9px ui-monospace, SFMono-Regular, monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(String(obj.ballNum), cx, cy + 0.5);
@@ -253,16 +415,16 @@ export function drawPhysicsObject(ctx, obj, cssHeight, lesson, ppm = PIXELS_PER_
       drawVector(ctx, cx, cy, obj.ax, -obj.ay, 4, "#d97706", "a");
     }
 
-    if (showLabel) {
+    if (inView && showLabel) {
       const t = computeTelemetry(obj);
-      const labelText =
+      const baseText =
         lesson === "workEnergy"
           ? `PE ${t.pe.toFixed(0)}J · KE ${t.ke.toFixed(0)}J`
           : lesson === "freefall"
             ? `h: ${t.height.toFixed(2)}m`
             : `${t.speed.toFixed(1)} m/s`;
+      const labelText = presetVis ? `${presetVis.label} · ${baseText}` : baseText;
 
-      const cssW = ctx.canvas.clientWidth || 800;
       // Place tag to the right of ball if vertical-only (freefall/workEnergy) so it doesn't sit on the vertical trail
       if (lesson === "freefall" || lesson === "workEnergy") {
         drawPillTag(ctx, labelText, cx + rPx + 8, cy, {
@@ -279,6 +441,14 @@ export function drawPhysicsObject(ctx, obj, cssHeight, lesson, ppm = PIXELS_PER_
           maxW: cssW
         });
       }
+    } else if (inView && showMultiTag && presetVis) {
+      const multiTag = `#${obj.ballNum} ${presetVis.label}`;
+      drawPillTag(ctx, multiTag, cx, Math.max(14, cy - rPx - 14 + multiTagOffsetY), {
+        bg: isDarkMode() ? "rgba(30, 41, 59, 0.9)" : "rgba(15, 23, 42, 0.84)",
+        fg: "#f8fafc",
+        align: "center",
+        maxW: cssW
+      });
     }
   }
 

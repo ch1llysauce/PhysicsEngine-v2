@@ -1,7 +1,53 @@
-import { computeTelemetry } from "./physics.js";
-import { LESSON_EQUATIONS } from "./equations.js";
+import {
+  ENVIRONMENT_PRESETS,
+  OBJECT_PRESETS,
+  computeTelemetry,
+  computeTerminalVelocity
+} from "./physics.js";
+import { getEquationsForLesson } from "./equations.js";
 
 export const MAX_BALLS = 10;
+
+export const DEMO_PRESETS = {
+  "apollo15-earth": {
+    id: "apollo15-earth",
+    label: "Bowling vs. Ping-Pong (Earth Air)",
+    lesson: "freefall",
+    env: { planet: "earth", airDensity: 1.225, airDrag: true, showGhost: false, windX: 0 },
+    balls: [
+      { initX: 6, initHeight: 20, initVel: 0, gravity: 9.8, objectPreset: "bowling" },
+      { initX: 16, initHeight: 20, initVel: 0, gravity: 9.8, objectPreset: "pingpong" }
+    ]
+  },
+  "apollo15-moon": {
+    id: "apollo15-moon",
+    label: "Apollo 15 Drop (Moon Vacuum)",
+    lesson: "freefall",
+    env: { planet: "moon", airDensity: 0.0, airDrag: true, showGhost: false, windX: 0 },
+    balls: [
+      { initX: 6, initHeight: 20, initVel: 0, gravity: 1.62, objectPreset: "bowling" },
+      { initX: 16, initHeight: 20, initVel: 0, gravity: 1.62, objectPreset: "pingpong" }
+    ]
+  },
+  "tennis-headwind": {
+    id: "tennis-headwind",
+    label: "Tennis Serve vs. Headwind",
+    lesson: "kinematics",
+    env: { planet: "earth", airDensity: 1.225, airDrag: true, showGhost: true, ghostMode: "vacuum", windX: -12 },
+    balls: [
+      { initX: 0, initY: 1.5, initVelX: 20, initVelY: 14, accelX: 0, accelY: -9.8, objectPreset: "tennis" }
+    ]
+  },
+  "mars-arc": {
+    id: "mars-arc",
+    label: "Mars vs. Earth Gravity Arc",
+    lesson: "kinematics",
+    env: { planet: "mars", airDensity: 0.02, airDrag: true, showGhost: true, ghostMode: "earth", windX: 0 },
+    balls: [
+      { initX: 0, initY: 0, initVelX: 12, initVelY: 14, accelX: 0, accelY: -3.72, objectPreset: "basketball" }
+    ]
+  }
+};
 
 export const LESSON_CONFIG = {
   freefall: {
@@ -40,7 +86,7 @@ export const LESSON_CONFIG = {
       { id: "initVelX", label: "Launch Vx", unit: "m/s", value: 10, min: -20, max: 25, step: 0.5 },
       { id: "initVelY", label: "Launch Vy", unit: "m/s", value: 10, min: -15, max: 25, step: 0.5 },
       { id: "accelX", label: "Accel X", unit: "m/s²", value: 0, min: -10, max: 10, step: 0.5 },
-      { id: "accelY", label: "Accel Y", unit: "m/s²", value: -9.8, min: -20, max: 5, step: 0.2 },
+      { id: "accelY", label: "Accel Y", unit: "m/s²", value: -9.8, min: -25, max: 5, step: 0.2 },
       { id: "initX", label: "Start X", unit: "m", value: 0, min: 0, max: 80, step: 0.5 },
       { id: "initY", label: "Start Height", unit: "m", value: 0, min: 0, max: 30, step: 0.5 }
     ]
@@ -60,7 +106,7 @@ export const LESSON_CONFIG = {
     fields: [
       { id: "force", label: "Applied Force", unit: "N", value: 15, min: 0, max: 40, step: 0.5 },
       { id: "angle", label: "Force Angle", unit: "°", value: 35, min: -90, max: 90, step: 1 },
-      { id: "mass", label: "Mass", unit: "kg", value: 1, min: 0.2, max: 10, step: 0.1 },
+      { id: "mass", label: "Mass", unit: "kg", value: 1, min: 0.002, max: 10, step: 0.01 },
       { id: "initVelX", label: "Initial Vx", unit: "m/s", value: 0, min: -15, max: 15, step: 0.5 },
       { id: "initVelY", label: "Initial Vy", unit: "m/s", value: 0, min: -15, max: 15, step: 0.5 },
       { id: "initX", label: "Start X", unit: "m", value: 0, min: 0, max: 80, step: 0.5 },
@@ -84,7 +130,7 @@ export const LESSON_CONFIG = {
       { id: "friction", label: "Friction (μ)", unit: "", value: 0.4, min: 0.05, max: 1.5, step: 0.05 },
       { id: "initVelX", label: "Slide Speed Vx", unit: "m/s", value: 10, min: 0, max: 25, step: 0.5 },
       { id: "gravity", label: "Gravity", unit: "m/s²", value: 9.8, min: 1, max: 25, step: 0.1 },
-      { id: "mass", label: "Mass", unit: "kg", value: 1, min: 0.2, max: 10, step: 0.1 },
+      { id: "mass", label: "Mass", unit: "kg", value: 1, min: 0.002, max: 10, step: 0.01 },
       { id: "initX", label: "Start X", unit: "m", value: 0, min: 0, max: 80, step: 0.5 },
       { id: "initY", label: "Drop Height", unit: "m", value: 0, min: 0, max: 30, step: 0.5 }
     ]
@@ -104,7 +150,7 @@ export const LESSON_CONFIG = {
     fields: [
       { id: "initHeight", label: "Drop Height", unit: "m", value: 10, min: 0, max: 50, step: 0.5 },
       { id: "restitution", label: "Restitution", unit: "e", value: 0.85, min: 0, max: 1, step: 0.05 },
-      { id: "mass", label: "Mass", unit: "kg", value: 2, min: 0.2, max: 10, step: 0.2 },
+      { id: "mass", label: "Mass", unit: "kg", value: 2, min: 0.002, max: 10, step: 0.01 },
       { id: "gravity", label: "Gravity", unit: "m/s²", value: 9.8, min: 1, max: 25, step: 0.1 },
       { id: "initX", label: "Position X", unit: "m", value: 5, min: 1, max: 80, step: 0.5 },
       { id: "initVelX", label: "Initial Vx", unit: "m/s", value: 0, min: -15, max: 15, step: 0.5 }
@@ -199,7 +245,7 @@ export function generateChallenge(lesson) {
   }
 }
 
-export function renderLessonControls(lesson, handlers, overrides = null, highlightField = null) {
+export function renderLessonControls(lesson, handlers, overrides = null, highlightField = null, envState = null) {
   const cfg = LESSON_CONFIG[lesson];
   const descEl = document.getElementById("lesson-description");
   const controlsEl = document.getElementById("controls");
@@ -223,12 +269,13 @@ export function renderLessonControls(lesson, handlers, overrides = null, highlig
       }
       const val = overrides && overrides[f.id] !== undefined ? overrides[f.id] : f.value;
       const isHighlighted = highlightField === f.id;
+      const numStep = f.id === "mass" ? "any" : f.step;
       return `
         <div class="slider-field ${isHighlighted ? "slider-highlight" : ""}">
           <div class="slider-header">
             <label for="${f.id}">${f.label}</label>
             <div class="num-unit-wrap">
-              <input type="number" class="num-input" id="${f.id}_num" value="${val}" min="${f.min}" max="${f.max}" step="${f.step}" aria-label="${f.label} value" />
+              <input type="number" class="num-input" id="${f.id}_num" value="${val}" min="${f.min}" max="${f.max}" step="${numStep}" aria-label="${f.label} value" />
               ${f.unit ? `<span class="unit-tag">${f.unit}</span>` : ""}
             </div>
           </div>
@@ -238,13 +285,75 @@ export function renderLessonControls(lesson, handlers, overrides = null, highlig
     })
     .join("");
 
+  const planetPillsHtml = Object.values(ENVIRONMENT_PRESETS)
+    .map(
+      (p) => `<button type="button" class="env-pill ${envState?.planet === p.id ? "active" : ""}" data-planet="${p.id}">${p.label}</button>`
+    )
+    .join("");
+
+  const objectOptionsHtml = Object.values(OBJECT_PRESETS)
+    .map((o) => {
+      const massLabel =
+        o.mass === null ? "" : o.mass < 0.1 ? ` (${(o.mass * 1000).toFixed(1)} g)` : ` (${o.mass} kg)`;
+      const selected = (envState?.objectPreset ?? "custom") === o.id ? "selected" : "";
+      return `<option value="${o.id}" ${selected}>${o.label}${massLabel}</option>`;
+    })
+    .join("");
+
+  const airDragChecked = envState?.airDrag ? "checked" : "";
+  const showGhostChecked = envState?.showGhost ? "checked" : "";
+  const ghostMode = envState?.ghostMode ?? "vacuum";
+  const windVal = Number(envState?.windX ?? 0);
+
   controlsEl.innerHTML = `
     <div class="controls-header-actions">
       <button id="challengeBtn" class="btn btn-sm btn-accent" type="button">Try Challenge</button>
       <button id="nextChallengeBtn" class="btn btn-sm btn-ghost hidden" type="button">New Challenge</button>
       <button id="spawnBtn" class="btn btn-sm btn-ghost" type="button">+ Add Ball</button>
       <button id="randomizeBtn" class="btn btn-sm btn-ghost" type="button">Randomize</button>
+      <button id="undoBtn" class="btn btn-sm btn-ghost" type="button" title="Undo last change (Ctrl+Z)" disabled>Undo</button>
       <button id="clearExtraBtn" class="btn btn-sm btn-danger hidden" type="button">1 Ball Only</button>
+    </div>
+    <div id="envPanel" class="env-panel">
+      <div class="env-row">
+        <div class="planet-pills" role="group" aria-label="Environment preset">
+          ${planetPillsHtml}
+        </div>
+        <div class="env-obj-group">
+          <select id="objectPresetSelect" class="env-select" aria-label="Object preset">
+            ${objectOptionsHtml}
+          </select>
+          <button id="applyPresetAllBtn" class="btn btn-sm btn-ghost hidden" type="button" title="Apply selected ball preset to all balls">Apply All</button>
+        </div>
+      </div>
+      <div class="env-row env-drag-row">
+        <label class="env-check">
+          <input type="checkbox" id="airDragToggle" ${airDragChecked} />
+          <span>Air Resistance</span>
+        </label>
+        <div id="ghostToggleWrap" class="env-ghost-group">
+          <label class="env-check">
+            <input type="checkbox" id="showGhostToggle" ${showGhostChecked} />
+            <span>Ghost</span>
+          </label>
+          <select id="ghostModeSelect" class="env-select env-select-sm ${envState?.showGhost ? "" : "hidden"}" aria-label="Ghost comparison mode">
+            <option value="vacuum" ${ghostMode === "vacuum" ? "selected" : ""}>Ideal (Vacuum)</option>
+            <option value="earth" ${ghostMode === "earth" ? "selected" : ""}>Earth (9.8 m/s²)</option>
+            <option value="previous" ${ghostMode === "previous" ? "selected" : ""}>Previous Run</option>
+          </select>
+        </div>
+        <span id="envMetaTag" class="env-meta-tag"></span>
+      </div>
+      <div id="windControlWrap" class="env-wind-wrap ${envState?.airDrag ? "" : "hidden"}">
+        <div class="slider-header">
+          <label for="windX">Wind Vx</label>
+          <div class="num-unit-wrap">
+            <input type="number" class="num-input" id="windX_num" value="${windVal}" min="-20" max="20" step="0.5" aria-label="Wind Vx value" />
+            <span class="unit-tag">m/s</span>
+          </div>
+        </div>
+        <input type="range" id="windX" value="${windVal}" min="-20" max="20" step="0.5" />
+      </div>
     </div>
     <div id="ballSelector" class="ball-selector hidden"></div>
     <div class="sliders-list">${fieldsHtml}</div>
@@ -252,9 +361,58 @@ export function renderLessonControls(lesson, handlers, overrides = null, highlig
 
   document.getElementById("spawnBtn")?.addEventListener("click", handlers.onAddBall);
   document.getElementById("randomizeBtn")?.addEventListener("click", handlers.onRandomize);
+  document.getElementById("undoBtn")?.addEventListener("click", handlers.onUndo);
   document.getElementById("clearExtraBtn")?.addEventListener("click", handlers.onResetSingleBall);
   document.getElementById("challengeBtn")?.addEventListener("click", handlers.onLoadChallenge);
   document.getElementById("nextChallengeBtn")?.addEventListener("click", handlers.onNextChallenge);
+
+  controlsEl.querySelectorAll(".env-pill").forEach((btn) => {
+    btn.addEventListener("click", () => handlers.onSelectPlanet?.(btn.dataset.planet));
+  });
+
+  document.getElementById("objectPresetSelect")?.addEventListener("change", (e) => {
+    handlers.onSelectObjectPreset?.(e.target.value);
+  });
+
+  document.getElementById("applyPresetAllBtn")?.addEventListener("click", () => {
+    handlers.onApplyPresetAll?.();
+  });
+
+  document.getElementById("airDragToggle")?.addEventListener("change", (e) => {
+    handlers.onEnvChange?.({ airDrag: e.target.checked });
+  });
+
+  document.getElementById("showGhostToggle")?.addEventListener("change", (e) => {
+    handlers.onEnvChange?.({ showGhost: e.target.checked });
+  });
+
+  document.getElementById("ghostModeSelect")?.addEventListener("change", (e) => {
+    handlers.onEnvChange?.({ ghostMode: e.target.value });
+  });
+
+  const windRange = document.getElementById("windX");
+  const windNum = document.getElementById("windX_num");
+  windRange?.addEventListener("input", () => {
+    if (windNum) windNum.value = windRange.value;
+    handlers.onEnvChange?.({ windX: parseFloat(windRange.value) || 0 });
+  });
+  const syncWindBox = () => {
+    const parsed = parseFloat(windNum.value);
+    const clamped = Number.isFinite(parsed) ? Math.max(-20, Math.min(20, parsed)) : 0;
+    windNum.value = String(clamped);
+    if (windRange) windRange.value = String(clamped);
+    handlers.onEnvChange?.({ windX: clamped });
+  };
+  windNum?.addEventListener("input", () => {
+    const parsed = parseFloat(windNum.value);
+    if (Number.isFinite(parsed)) {
+      const clamped = Math.max(-20, Math.min(20, parsed));
+      if (windRange) windRange.value = String(clamped);
+      handlers.onEnvChange?.({ windX: clamped });
+    }
+  });
+  windNum?.addEventListener("change", syncWindBox);
+  windNum?.addEventListener("blur", syncWindBox);
 
   for (const f of cfg.fields) {
     const rangeEl = document.getElementById(f.id);
@@ -262,13 +420,13 @@ export function renderLessonControls(lesson, handlers, overrides = null, highlig
     if (!rangeEl) continue;
 
     if (f.type === "checkbox") {
-      rangeEl.addEventListener("change", () => handlers.onParamChange?.());
+      rangeEl.addEventListener("change", () => handlers.onParamChange?.(f.id));
       continue;
     }
 
     rangeEl.addEventListener("input", () => {
       if (numEl) numEl.value = rangeEl.value;
-      handlers.onParamChange?.();
+      handlers.onParamChange?.(f.id);
     });
 
     numEl?.addEventListener("input", () => {
@@ -276,7 +434,7 @@ export function renderLessonControls(lesson, handlers, overrides = null, highlig
       if (Number.isFinite(parsed)) {
         const clamped = Math.max(f.min, Math.min(f.max, parsed));
         rangeEl.value = String(clamped);
-        handlers.onParamChange?.();
+        handlers.onParamChange?.(f.id);
       }
     });
 
@@ -287,7 +445,7 @@ export function renderLessonControls(lesson, handlers, overrides = null, highlig
         : parseFloat(rangeEl.value);
       numEl.value = String(clamped);
       rangeEl.value = String(clamped);
-      handlers.onParamChange?.();
+      handlers.onParamChange?.(f.id);
     };
     numEl?.addEventListener("change", clampNumberBox);
     numEl?.addEventListener("blur", clampNumberBox);
@@ -308,6 +466,13 @@ const LESSON_DOT_COLORS = {
   workEnergy: "#15803d"
 };
 
+const PRESET_BADGE_INFO = {
+  bowling: { short: "Bowling", dot: "#334155", border: "#64748b" },
+  basketball: { short: "Basketball", dot: "#ea580c", border: "#9a3412" },
+  tennis: { short: "Tennis", dot: "#84cc16", border: "#4d7c0f" },
+  pingpong: { short: "Ping-Pong", dot: "#f8fafc", border: "#64748b" }
+};
+
 export function renderBallSelector(objects, selectedIdx, lesson, onSelectBall, disabled = false) {
   const el = document.getElementById("ballSelector");
   if (!el) return;
@@ -322,12 +487,15 @@ export function renderBallSelector(objects, selectedIdx, lesson, onSelectBall, d
   const defaultColor = LESSON_DOT_COLORS[lesson] ?? "#2563eb";
   const pills = objects
     .map((obj, idx) => {
-      const color = obj.customPalette?.fill ?? defaultColor;
+      const presetInfo = PRESET_BADGE_INFO[obj.objectPreset] ?? null;
+      const color = presetInfo?.dot ?? obj.customPalette?.fill ?? defaultColor;
+      const dotBorder = presetInfo ? `border:1px solid ${presetInfo.border};` : "";
       const num = obj.ballNum ?? idx + 1;
+      const label = presetInfo ? `#${num} ${presetInfo.short}` : `Ball ${num}`;
       return `
         <button type="button" class="ball-pill ${idx === selectedIdx ? "active" : ""}" data-ball-idx="${idx}" ${disabled ? "disabled" : ""}>
-          <span class="ball-dot" style="background:${color}"></span>
-          <span>Ball ${num}</span>
+          <span class="ball-dot" style="background:${color};${dotBorder}"></span>
+          <span>${label}</span>
         </button>
       `;
     })
@@ -351,24 +519,30 @@ export function updateMultiBallStats(objects, selectedIdx, lesson, onSelectBall)
 
   bar.classList.remove("hidden");
   const defaultColor = LESSON_DOT_COLORS[lesson] ?? "#2563eb";
+  const presetSig = objects.map((o) => o.objectPreset ?? "custom").join(",");
 
-  // Rebuild DOM only when ball count or active selection changes; otherwise update text in place
+  // Rebuild DOM only when ball count, active selection, or presets change; otherwise update text in place
   const needsRebuild =
     bar.childElementCount !== objects.length ||
     Number(bar.dataset.selectedIdx) !== selectedIdx ||
-    bar.dataset.lesson !== lesson;
+    bar.dataset.lesson !== lesson ||
+    bar.dataset.presetSig !== presetSig;
 
   if (needsRebuild) {
     bar.dataset.selectedIdx = String(selectedIdx);
     bar.dataset.lesson = String(lesson);
+    bar.dataset.presetSig = presetSig;
     bar.innerHTML = objects
       .map((obj, idx) => {
-        const color = obj.customPalette?.fill ?? defaultColor;
+        const presetInfo = PRESET_BADGE_INFO[obj.objectPreset] ?? null;
+        const color = presetInfo?.dot ?? obj.customPalette?.fill ?? defaultColor;
+        const dotBorder = presetInfo ? `border:1px solid ${presetInfo.border};` : "";
         const num = obj.ballNum ?? idx + 1;
+        const heading = presetInfo ? `#${num} ${presetInfo.short}` : `#${num}`;
         return `
           <button type="button" class="mini-ball-stat ${idx === selectedIdx ? "active" : ""}" data-stat-idx="${idx}">
-            <span class="ball-dot" style="background:${color}"></span>
-            <strong>#${num}</strong>
+            <span class="ball-dot" style="background:${color};${dotBorder}"></span>
+            <strong>${heading}</strong>
             <span class="stat-text" id="miniStat_${idx}"></span>
           </button>
         `;
@@ -432,17 +606,213 @@ export function syncSliderInputs(lesson, values) {
   }
 }
 
-export function readLessonParams(lesson) {
+export function readLessonParams(lesson, envState = null) {
   const cfg = LESSON_CONFIG[lesson];
   const params = {};
   if (!cfg) return params;
 
   for (const f of cfg.fields) {
     const el = document.getElementById(f.id);
+    const numEl = document.getElementById(`${f.id}_num`);
     if (!el) continue;
-    params[f.id] = f.type === "checkbox" ? el.checked : parseFloat(el.value);
+    if (f.type === "checkbox") {
+      params[f.id] = el.checked;
+    } else {
+      const numVal = numEl ? parseFloat(numEl.value) : NaN;
+      params[f.id] = Number.isFinite(numVal) ? numVal : parseFloat(el.value);
+    }
   }
+
+  if (envState) {
+    params.airDrag = Boolean(envState.airDrag);
+    params.airDensity = Number(envState.airDensity ?? 1.225);
+    params.windX = Number(envState.windX ?? 0);
+    params.objectPreset = envState.objectPreset ?? "custom";
+    params.physRadius = Number(envState.physRadius ?? 0.1);
+    params.dragCoeff = Number(envState.dragCoeff ?? 0.47);
+    if (params.mass === undefined && envState.massOverride !== null && envState.massOverride !== undefined) {
+      params.mass = envState.massOverride;
+    }
+    if (params.gravity === undefined && lesson === "kinematics") {
+      params.gravity = Math.max(0.1, Math.abs(Number(params.accelY ?? 9.8)));
+    }
+  }
+
   return params;
+}
+
+export function getGhostModeAvailability(envState, currentGravity = 9.8) {
+  const isEarthGravity = Math.abs(Number(currentGravity ?? 9.8) - ENVIRONMENT_PRESETS.earth.gravity) < 0.05;
+  const isEarthEnv = envState.planet === "earth" && isEarthGravity;
+  const hasActiveDrag = Boolean(envState.airDrag) && Number(envState.airDensity ?? 0) > 0;
+
+  const vacuumValid = hasActiveDrag;
+  const earthValid = !isEarthEnv;
+  const previousValid = true;
+
+  const preferred = vacuumValid ? "vacuum" : earthValid ? "earth" : "previous";
+  return { vacuumValid, earthValid, previousValid, preferred };
+}
+
+export function syncEnvControls(envState, activeBall, hasChallenge, disabled, objectCount = 1) {
+  const envPanel = document.getElementById("envPanel");
+  if (envPanel) envPanel.classList.toggle("hidden", hasChallenge);
+
+  document.querySelectorAll("#envPanel .env-pill").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.planet === envState.planet);
+    btn.disabled = disabled;
+  });
+
+  const objSelect = document.getElementById("objectPresetSelect");
+  if (objSelect) {
+    objSelect.value = envState.objectPreset ?? "custom";
+    objSelect.disabled = disabled;
+  }
+
+  const applyAllBtn = document.getElementById("applyPresetAllBtn");
+  if (applyAllBtn) {
+    applyAllBtn.classList.toggle("hidden", hasChallenge || objectCount <= 1);
+    applyAllBtn.disabled = disabled;
+  }
+
+  const dragToggle = document.getElementById("airDragToggle");
+  if (dragToggle) {
+    dragToggle.checked = Boolean(envState.airDrag);
+    dragToggle.disabled = disabled;
+  }
+
+  const ghostWrap = document.getElementById("ghostToggleWrap");
+  const ghostToggle = document.getElementById("showGhostToggle");
+  const ghostModeSel = document.getElementById("ghostModeSelect");
+  const showDragExtras = Boolean(envState.airDrag);
+  if (ghostWrap) ghostWrap.classList.toggle("hidden", hasChallenge);
+  if (ghostToggle) {
+    ghostToggle.checked = Boolean(envState.showGhost);
+    ghostToggle.disabled = hasChallenge;
+  }
+  if (ghostModeSel) {
+    const curG = activeBall?.gravity ?? ENVIRONMENT_PRESETS[envState.planet]?.gravity ?? 9.8;
+    const avail = getGhostModeAvailability(envState, curG);
+    const vacOpt = ghostModeSel.querySelector('option[value="vacuum"]');
+    const earthOpt = ghostModeSel.querySelector('option[value="earth"]');
+    if (vacOpt) {
+      vacOpt.disabled = !avail.vacuumValid;
+      vacOpt.textContent = avail.vacuumValid ? "Ideal (Vacuum)" : "Ideal (No Air Drag)";
+    }
+    if (earthOpt) {
+      earthOpt.disabled = !avail.earthValid;
+      earthOpt.textContent = avail.earthValid
+        ? (envState.airDrag ? "Earth Air (9.8 m/s²)" : "Earth (9.8 m/s²)")
+        : "Earth (Current)";
+    }
+    ghostModeSel.value = envState.ghostMode ?? avail.preferred;
+    ghostModeSel.classList.toggle("hidden", hasChallenge || !envState.showGhost);
+    ghostModeSel.disabled = hasChallenge || !envState.showGhost;
+  }
+
+  const windWrap = document.getElementById("windControlWrap");
+  const windRange = document.getElementById("windX");
+  const windNum = document.getElementById("windX_num");
+  if (windWrap) windWrap.classList.toggle("hidden", !showDragExtras || envState.airDensity <= 0);
+  if (windRange) {
+    windRange.value = String(envState.windX ?? 0);
+    windRange.disabled = disabled;
+  }
+  if (windNum) {
+    windNum.value = String(envState.windX ?? 0);
+    windNum.disabled = disabled;
+  }
+
+  const metaEl = document.getElementById("envMetaTag");
+  if (metaEl) {
+    if (!envState.airDrag) {
+      metaEl.textContent = envState.airDensity <= 0 ? "Vacuum (0 kg/m³)" : `ρ = ${envState.airDensity} kg/m³`;
+    } else if (envState.airDensity <= 0) {
+      metaEl.textContent = "Vacuum (No Drag)";
+    } else {
+      const vt = activeBall ? computeTerminalVelocity(activeBall) : Infinity;
+      const vtTxt = Number.isFinite(vt) ? `vt = ${vt.toFixed(1)} m/s` : "vt = ∞";
+      metaEl.textContent = `ρ = ${envState.airDensity} kg/m³ · ${vtTxt}`;
+    }
+  }
+}
+
+export function updateDragDeltaBar(realObj, ghostObj, lesson, envState, hasChallenge, hasPrevRun = false) {
+  const bar = document.getElementById("dragDeltaBar");
+  if (!bar) return;
+
+  const showBar = !hasChallenge && realObj && (envState?.airDrag || envState?.showGhost);
+  if (!showBar) {
+    bar.classList.add("hidden");
+    bar.innerHTML = "";
+    return;
+  }
+
+  bar.classList.remove("hidden");
+  const tReal = computeTelemetry(realObj);
+  const mode = envState.ghostMode ?? "vacuum";
+  const fdStr = tReal.dragForce < 0.01 && tReal.dragForce > 0
+    ? tReal.dragForce.toFixed(4)
+    : tReal.dragForce.toFixed(2);
+  const vtStr = Number.isFinite(tReal.terminalVel) ? `${tReal.terminalVel.toFixed(1)} m/s` : "∞";
+
+  const dragChips = envState.airDrag
+    ? envState.airDensity <= 0
+      ? `<span>Air Drag: <strong>0.00 N (Vacuum)</strong></span>`
+      : `<span>Drag Fd: <strong>${fdStr} N</strong></span><span>Terminal vt: <strong>${vtStr}</strong></span>`
+    : "";
+
+  if (envState.showGhost && mode === "previous" && !hasPrevRun) {
+    bar.innerHTML = `
+      <span class="drag-delta-title">Compare: Previous Run</span>
+      <span>Run once to record a baseline, then adjust controls and press Play to compare.</span>
+      ${dragChips}
+    `;
+    return;
+  }
+
+  if (envState.showGhost && ghostObj) {
+    const tGhost = computeTelemetry(ghostObj);
+    const dx = tReal.x - tGhost.x;
+    const dh = tReal.height - tGhost.height;
+    const fmtSigned = (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)} m`;
+    const title =
+      mode === "earth"
+        ? "Current vs. Earth (9.8 m/s²)"
+        : mode === "previous"
+          ? "Current vs. Previous Run"
+          : "Real vs. Ideal (Vacuum)";
+    const primaryDelta =
+      lesson === "freefall" || lesson === "workEnergy"
+        ? `<span>Height Δh: <strong>${fmtSigned(dh)}</strong></span><span>Range Δx: <strong>${fmtSigned(dx)}</strong></span>`
+        : `<span>Range Δx: <strong>${fmtSigned(dx)}</strong></span><span>Height Δh: <strong>${fmtSigned(dh)}</strong></span>`;
+
+    bar.innerHTML = `
+      <span class="drag-delta-title">${title}</span>
+      ${primaryDelta}
+      ${dragChips}
+    `;
+    return;
+  }
+
+  if (envState.airDrag) {
+    if (envState.airDensity <= 0) {
+      bar.innerHTML = `
+        <span class="drag-delta-title">Vacuum Environment</span>
+        <span>ρ = <strong>0.000 kg/m³</strong></span>
+        <span>Air Drag: <strong>0.00 N</strong> (matches ideal textbook motion)</span>
+      `;
+    } else {
+      bar.innerHTML = `
+        <span class="drag-delta-title">Air Drag Active</span>
+        ${dragChips}
+      `;
+    }
+    return;
+  }
+
+  bar.classList.add("hidden");
+  bar.innerHTML = "";
 }
 
 export function updateTelemetryReadout(obj, timeSec) {
@@ -535,13 +905,14 @@ export function updatePredictionCard({ predictMode, prediction, evaluation, chal
   }
 }
 
-export function syncActionButtons({ hasLesson, hasObjects, objectCount = 0, isStarted, isPaused, isFinished, isReplaying, hasFrames, hasChallenge }) {
+export function syncActionButtons({ hasLesson, hasObjects, objectCount = 0, isStarted, isPaused, isFinished, isReplaying, hasFrames, hasChallenge, canUndo = false }) {
   const startBtn = document.getElementById("startBtn");
   const finishBtn = document.getElementById("finishBtn");
   const replayBtn = document.getElementById("replayBtn");
   const resetBtn = document.getElementById("resetBtn");
   const spawnBtn = document.getElementById("spawnBtn");
   const randomizeBtn = document.getElementById("randomizeBtn");
+  const undoBtn = document.getElementById("undoBtn");
   const clearExtraBtn = document.getElementById("clearExtraBtn");
   const challengeBtn = document.getElementById("challengeBtn");
   const nextChallengeBtn = document.getElementById("nextChallengeBtn");
@@ -560,6 +931,10 @@ export function syncActionButtons({ hasLesson, hasObjects, objectCount = 0, isSt
     randomizeBtn.classList.toggle("hidden", hasChallenge);
     randomizeBtn.disabled = !hasLesson || activelyPlaying;
   }
+  if (undoBtn) {
+    undoBtn.classList.toggle("hidden", hasChallenge);
+    undoBtn.disabled = !hasLesson || runningOrReplaying || !canUndo;
+  }
   if (clearExtraBtn) {
     clearExtraBtn.classList.toggle("hidden", hasChallenge || objectCount <= 1);
     clearExtraBtn.disabled = !hasLesson || runningOrReplaying;
@@ -574,7 +949,7 @@ export function syncActionButtons({ hasLesson, hasObjects, objectCount = 0, isSt
   }
   if (predictToggle) predictToggle.disabled = !hasLesson || runningOrReplaying;
 
-  document.querySelectorAll("#controls input").forEach((input) => {
+  document.querySelectorAll("#controls input:not(#showGhostToggle), #controls select:not(#ghostModeSelect)").forEach((input) => {
     input.disabled = !hasLesson || runningOrReplaying;
   });
 
@@ -634,12 +1009,12 @@ function renderMath(el, latexStr, fallbackText) {
   }
 }
 
-export function renderEquationsPanel(lesson, activeEqId, onSelectEquation) {
+export function renderEquationsPanel(lesson, activeEqId, onSelectEquation, airDrag = false) {
   const listEl = document.getElementById("equationList");
   if (!listEl) return;
 
   lastRenderedLatex = "";
-  const eqs = LESSON_EQUATIONS[lesson] ?? [];
+  const eqs = getEquationsForLesson(lesson, airDrag);
   listEl.innerHTML = eqs
     .map(
       (eq) => `
@@ -681,7 +1056,7 @@ function ensureReadoutLayout(readoutEl) {
   return { metaEl, exprEl, resultEl };
 }
 
-export function updateEquationPanel(lesson, activeEqId, params, obj, simTime, showGuide, { isChallenge = false, isFinished = false } = {}) {
+export function updateEquationPanel(lesson, activeEqId, params, obj, simTime, showGuide, { isChallenge = false, isFinished = false, airDrag = false } = {}) {
   const readoutEl = document.getElementById("equationReadout");
   const toggleEl = document.getElementById("showFormulaGuideToggle");
   const toggleLabelEl = document.getElementById("showGuideLabel");
@@ -694,7 +1069,7 @@ export function updateEquationPanel(lesson, activeEqId, params, obj, simTime, sh
     toggleLabelEl.classList.toggle("hidden", isChallenge);
   }
 
-  const eqs = LESSON_EQUATIONS[lesson] ?? [];
+  const eqs = getEquationsForLesson(lesson, airDrag && !isChallenge);
   const active = eqs.find((e) => e.id === activeEqId) ?? eqs[0];
   if (!active) {
     if (readoutEl) readoutEl.textContent = "No equations available for this lesson.";
@@ -717,12 +1092,13 @@ export function updateEquationPanel(lesson, activeEqId, params, obj, simTime, sh
   }
 
   const res = active.evaluate(params, obj, simTime);
-  const key = `${res.substitutedLatex || res.substituted}|${res.result || ""}`;
+  const idealSuffix = airDrag && active.id !== "air-drag" ? " (Ideal Vacuum Benchmark)" : "";
+  const key = `${res.substitutedLatex || res.substituted}|${res.result || ""}|${idealSuffix}`;
   if (readoutEl && key !== lastRenderedLatex) {
     lastRenderedLatex = key;
     readoutEl.classList.remove("is-reference");
     const { metaEl, exprEl, resultEl } = ensureReadoutLayout(readoutEl);
-    metaEl.textContent = `Live Computation: ${active.name}`;
+    metaEl.textContent = `Live Computation: ${active.name}${idealSuffix}`;
     renderMath(exprEl, res.substitutedLatex, res.substituted);
     if (res.result) {
       resultEl.textContent = res.result;
