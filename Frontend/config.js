@@ -4,5 +4,5 @@
  * (for example: "https://physicsengine-v2-ml.onrender.com").
  */
 export const PHYSICS_CONFIG = {
-  mlApiUrl: ""
+  mlApiUrl: "https://physicsengine-v2-ml.onrender.com"
 };
