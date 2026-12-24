@@ -1,3 +1,38 @@
 {
-  "scenes": []
+  "scenes": [
+    {
+      "id": "56fc5f84f7",
+      "name": "Kinematics (earth)",
+      "lesson": "kinematics",
+      "savedAt": "2026-12-24T09:01:17.249275+00:00",
+      "state": {
+        "lesson": "kinematics",
+        "env": {
+          "planet": "earth",
+          "airDensity": 1.225,
+          "airDrag": false,
+          "showGhost": false,
+          "ghostMode": "vacuum",
+          "windX": 0
+        },
+        "balls": [
+          {
+            "initVelX": 10,
+            "initVelY": 10,
+            "accelX": 0,
+            "accelY": -9.8,
+            "initX": 0,
+            "initY": 0,
+            "airDrag": false,
+            "airDensity": 1.225,
+            "windX": 0,
+            "objectPreset": "custom",
+            "physRadius": 0.1,
+            "dragCoeff": 0.47,
+            "gravity": 9.8
+          }
+        ]
+      }
+    }
+  ]
 }

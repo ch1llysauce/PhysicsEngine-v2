@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: physicsengine-v2-ml
+    runtime: python
+    plan: free
+    buildCommand: pip install -r Backend/requirement.txt
+    startCommand: gunicorn --chdir Backend app:app --bind 0.0.0.0:$PORT --workers 1 --threads 2 --timeout 60
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8

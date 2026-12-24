@@ -3,26 +3,58 @@
  * Fails gracefully when Backend/app.py is offline so the pure-JS simulator keeps working.
  */
 
-const DEFAULT_API_BASE = "http://127.0.0.1:5000";
-const REQUEST_TIMEOUT_MS = 2500;
+import { PHYSICS_CONFIG } from "./config.js";
+
+const LOCAL_API_BASE = "http://127.0.0.1:5000";
+const LOCAL_TIMEOUT_MS = 2500;
+const CLOUD_TIMEOUT_MS = 20000;
+
+function isLocalFrontendHost() {
+  try {
+    const proto = window?.location?.protocol || "";
+    const host = window?.location?.hostname || "";
+    return proto === "file:" || host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "";
+  } catch {
+    return true;
+  }
+}
 
 export function getApiBaseUrl() {
   try {
+    const params = new URLSearchParams(window?.location?.search || "");
+    const paramUrl = params.get("api");
+    if (paramUrl && /^https?:\/\//i.test(paramUrl)) {
+      const cleaned = paramUrl.replace(/\/+$/, "");
+      localStorage.setItem("physicsApiUrl", cleaned);
+      return cleaned;
+    }
     const custom = localStorage.getItem("physicsApiUrl");
     if (custom && /^https?:\/\//i.test(custom)) {
       return custom.replace(/\/+$/, "");
     }
   } catch {
-    // Ignore storage errors
+    // Ignore storage or URL errors
   }
-  return DEFAULT_API_BASE;
+
+  const configured = (PHYSICS_CONFIG?.mlApiUrl || "").trim().replace(/\/+$/, "");
+  if (configured && /^https?:\/\//i.test(configured)) {
+    return configured;
+  }
+  return isLocalFrontendHost() ? LOCAL_API_BASE : "";
 }
 
 async function fetchJson(path, options = {}) {
+  const baseUrl = getApiBaseUrl();
+  if (!baseUrl) {
+    return { ok: false, offline: true, status: 0, error: "Cloud ML URL not configured", data: null };
+  }
+
+  const isLocalApi = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(baseUrl);
+  const defaultTimeout = isLocalApi ? LOCAL_TIMEOUT_MS : CLOUD_TIMEOUT_MS;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? defaultTimeout);
   try {
-    const res = await fetch(`${getApiBaseUrl()}${path}`, {
+    const res = await fetch(`${baseUrl}${path}`, {
       ...options,
       headers: {
         "Content-Type": "application/json",
@@ -43,7 +75,8 @@ async function fetchJson(path, options = {}) {
 }
 
 export async function checkBackendHealth() {
-  const res = await fetchJson("/health", { method: "GET", timeoutMs: 1800 });
+  const isLocalApi = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(getApiBaseUrl());
+  const res = await fetchJson("/health", { method: "GET", timeoutMs: isLocalApi ? 1800 : CLOUD_TIMEOUT_MS });
   if (!res.ok) {
     return { online: false, modelLoaded: false, model: null, error: res.error };
   }

@@ -6,6 +6,10 @@ __pycache__/
 venv/
 env/
 .env
+.env.local
+.env.*.local
+.env.*
+!.env.example
 
 # Node / OS / Editor clutter
 node_modules/

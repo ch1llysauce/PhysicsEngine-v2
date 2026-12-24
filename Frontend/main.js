@@ -20,7 +20,8 @@ import {
   drawPhysicsObject,
   drawPredictionOverlay,
   drawEquationGuide,
-  drawTelemetryChart
+  drawTelemetryChart,
+  getChartFrameIndexFromX
 } from "./draw.js";
 import {
   MAX_BALLS,
@@ -42,7 +43,9 @@ import {
   renderSavedScenesDropdown,
   syncActionButtons,
   renderEquationsPanel,
-  updateEquationPanel
+  updateEquationPanel,
+  extractKeyframes,
+  renderReplayKeyframes
 } from "./ui.js";
 import { LESSON_EQUATIONS, getEquationsForLesson } from "./equations.js";
 import {
@@ -58,7 +61,8 @@ import {
   requestMlPrediction,
   requestMlChallengeSolve,
   fetchSavedScenes,
-  saveSceneToBackend
+  saveSceneToBackend,
+  deleteSavedScene
 } from "./api.js";
 
 const canvas = document.getElementById("canvas");
@@ -1368,6 +1372,12 @@ function getSelectedBall() {
   return objects[selectedBallIndex];
 }
 
+function getActiveChartFrameIndex() {
+  if (isReplaying) return replayIndex;
+  if (isFinished && recordedFrames.length > 0) return recordedFrames.length - 1;
+  return -1;
+}
+
 function updateUIState() {
   canvas.classList.toggle("predict-cursor", predictMode && !activeChallenge && !isStarted && !isReplaying);
 
@@ -1414,7 +1424,8 @@ function updateUIState() {
     modelLoaded: mlModelLoaded,
     mlCompare,
     hasChallenge: Boolean(activeChallenge),
-    isRunning: isStarted || isReplaying
+    isRunning: isStarted || isReplaying,
+    hasSelectedSavedScene: activeDemoId.startsWith("scene:")
   });
 
   const activeBall = getSelectedBall();
@@ -1432,7 +1443,19 @@ function updateUIState() {
     : null;
 
   updateTelemetryReadout(activeBall, displayTime);
-  drawTelemetryChart(chartCanvas, recordedFrames, currentLesson, isReplaying ? replayIndex : -1, selectedBallIndex);
+  const showReplayTrack = recordedFrames.length > 0 && (!isStarted || isFinished);
+  chartCanvas?.classList.toggle("can-scrub", showReplayTrack && recordedFrames.length > 1);
+  const keyframes = showReplayTrack ? extractKeyframes(recordedFrames, selectedBallIndex) : [];
+  const activeKfIdx = getActiveChartFrameIndex();
+  renderReplayKeyframes(keyframes, activeKfIdx, showReplayTrack, jumpToReplayFrame, recordedFrames.length);
+  drawTelemetryChart(
+    chartCanvas,
+    recordedFrames,
+    currentLesson,
+    activeKfIdx,
+    selectedBallIndex,
+    envState.showGhost && !activeChallenge
+  );
 }
 
 function renderScene() {
@@ -1621,7 +1644,14 @@ function tick(now) {
     updateTelemetryReadout(activeBall, simTime);
     updateDragDeltaBar(activeBall, activeGhost, currentLesson, envState, Boolean(activeChallenge), previousRunFrames.length > 0);
     updateMultiBallStats(objects, selectedBallIndex, currentLesson, handleSelectBall);
-    drawTelemetryChart(chartCanvas, recordedFrames, currentLesson, -1, selectedBallIndex);
+    drawTelemetryChart(
+      chartCanvas,
+      recordedFrames,
+      currentLesson,
+      -1,
+      selectedBallIndex,
+      envState.showGhost && !activeChallenge
+    );
 
     if (shouldAutoFinish()) {
       finishSimulation();
@@ -1661,7 +1691,14 @@ function tick(now) {
     updateTelemetryReadout(activeBall, frame.time / 1000);
     updateDragDeltaBar(activeBall, activeGhost, currentLesson, envState, Boolean(activeChallenge), previousRunFrames.length > 0);
     updateMultiBallStats(objects, selectedBallIndex, currentLesson, handleSelectBall);
-    drawTelemetryChart(chartCanvas, recordedFrames, currentLesson, replayIndex, selectedBallIndex);
+    drawTelemetryChart(
+      chartCanvas,
+      recordedFrames,
+      currentLesson,
+      replayIndex,
+      selectedBallIndex,
+      envState.showGhost && !activeChallenge
+    );
 
     if (replayIndex >= recordedFrames.length - 1) {
       isReplaying = false;
@@ -2025,9 +2062,8 @@ document.getElementById("replaySpeed")?.addEventListener("change", (e) => {
   replaySpeed = parseFloat(e.target.value) || 1;
 });
 
-document.getElementById("replaySlider")?.addEventListener("input", (e) => {
+function jumpToReplayFrame(idx) {
   if (recordedFrames.length === 0) return;
-  const idx = parseInt(e.target.value, 10);
   if (Number.isNaN(idx) || idx < 0 || idx >= recordedFrames.length) return;
 
   isStarted = false;
@@ -2040,9 +2076,49 @@ document.getElementById("replaySlider")?.addEventListener("input", (e) => {
   challengeModelGhost = recordedFrames[idx].challengeGhost
     ? cloneObjectsForSnapshot([recordedFrames[idx].challengeGhost])[0]
     : null;
+
+  const slider = document.getElementById("replaySlider");
+  if (slider) slider.value = String(idx);
+
   renderScene();
   updateUIState();
+}
+
+document.getElementById("replaySlider")?.addEventListener("input", (e) => {
+  const idx = parseInt(e.target.value, 10);
+  jumpToReplayFrame(idx);
 });
+
+let isScrubbingChart = false;
+
+function scrubChartAtPointer(clientX) {
+  if (recordedFrames.length < 2 || (isStarted && !isFinished)) return;
+  const idx = getChartFrameIndexFromX(chartCanvas, clientX, recordedFrames);
+  if (idx >= 0) jumpToReplayFrame(idx);
+}
+
+chartCanvas?.addEventListener("pointerdown", (e) => {
+  if (recordedFrames.length < 2 || (isStarted && !isFinished)) return;
+  isScrubbingChart = true;
+  chartCanvas.setPointerCapture?.(e.pointerId);
+  scrubChartAtPointer(e.clientX);
+});
+
+chartCanvas?.addEventListener("pointermove", (e) => {
+  if (!isScrubbingChart) return;
+  scrubChartAtPointer(e.clientX);
+});
+
+function stopChartScrub(e) {
+  if (!isScrubbingChart) return;
+  isScrubbingChart = false;
+  if (e?.pointerId !== undefined) {
+    chartCanvas?.releasePointerCapture?.(e.pointerId);
+  }
+}
+
+chartCanvas?.addEventListener("pointerup", stopChartScrub);
+chartCanvas?.addEventListener("pointercancel", stopChartScrub);
 
 document.getElementById("showFormulaGuideToggle")?.addEventListener("change", (e) => {
   showFormulaGuide = e.target.checked;
@@ -2134,7 +2210,36 @@ async function handleSaveScene() {
   if (sc.ok) {
     savedScenesCache = sc.scenes;
     renderSavedScenesDropdown(savedScenesCache);
+    if (res.scene?.id) {
+      setActiveDemo(`scene:${res.scene.id}`);
+    }
+    updateUIState();
   }
+}
+
+async function handleDeleteScene() {
+  if (!mlOnline || !activeDemoId.startsWith("scene:")) return;
+  const sceneId = activeDemoId.slice(6);
+  const found = savedScenesCache.find((s) => s.id === sceneId);
+  const label = found?.name ?? sceneId;
+  if (!window.confirm(`Delete saved scene "${label}"?`)) return;
+
+  const res = await deleteSavedScene(sceneId);
+  if (!res.ok) {
+    if (res.offline) {
+      mlOnline = false;
+      updateUIState();
+    }
+    alert(`Could not delete scene: ${res.error || "Backend offline"}`);
+    return;
+  }
+  setActiveDemo("");
+  const sc = await fetchSavedScenes();
+  if (sc.ok) {
+    savedScenesCache = sc.scenes;
+    renderSavedScenesDropdown(savedScenesCache);
+  }
+  updateUIState();
 }
 
 document.getElementById("mlCompareToggle")?.addEventListener("change", (e) => {
@@ -2155,6 +2260,7 @@ document.getElementById("mlStatusChip")?.addEventListener("click", () => {
 });
 
 document.getElementById("saveSceneBtn")?.addEventListener("click", handleSaveScene);
+document.getElementById("deleteSceneBtn")?.addEventListener("click", handleDeleteScene);
 
 document.getElementById("demoPresetSelect")?.addEventListener("change", (e) => {
   const val = e.target.value;
@@ -2169,6 +2275,7 @@ document.getElementById("demoPresetSelect")?.addEventListener("change", (e) => {
       loadExperimentState(found.state);
       setActiveDemo(val);
       scheduleMlPrediction(true);
+      updateUIState();
     }
     return;
   }
@@ -2206,7 +2313,14 @@ function applyTheme(theme) {
   if (iconEl) iconEl.innerHTML = isDark ? SUN_PATH : MOON_PATH;
 
   renderScene();
-  drawTelemetryChart(chartCanvas, recordedFrames, currentLesson, isReplaying ? replayIndex : -1, selectedBallIndex);
+  drawTelemetryChart(
+    chartCanvas,
+    recordedFrames,
+    currentLesson,
+    getActiveChartFrameIndex(),
+    selectedBallIndex,
+    envState.showGhost && !activeChallenge
+  );
 }
 
 document.getElementById("themeBtn")?.addEventListener("click", () => {

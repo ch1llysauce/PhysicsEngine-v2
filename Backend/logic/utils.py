@@ -301,16 +301,43 @@ def extract_features(lesson: str, params: Dict[str, Any]) -> List[float]:
         g = max(0.1, float(params.get("gravity", 9.8)))
         ax0 = (force * math.cos(rad)) / mass
         ay0 = (force * math.sin(rad)) / mass - (g if use_g > 0.5 else 0.0)
-        return [y0, force, angle, mass, log_mass, vx0, vy0, use_g, g, ax0, ay0, k_over_m, log_km, rho, wind_x]
+
+        # Piecewise vacuum regime estimation matching simulate_outcome stopping rules
+        liftoff = 1.0 if ay0 > 0.0 else 0.0
+        if ay0 > 0.0:
+            t_est = 15.0
+            y_vac = y0 + vy0 * t_est + 0.5 * ay0 * t_est * t_est
+        elif ay0 < -1e-4:
+            disc = max(0.0, vy0 * vy0 + 2.0 * (-ay0) * y0)
+            t_air = max(0.0, (vy0 + math.sqrt(disc)) / (-ay0)) if (y0 > 0.0 or vy0 > 0.0) else 0.0
+            t_est = min(15.0, max(2.9, t_air + 2.5))
+            y_vac = max(0.0, y0 + vy0 * t_est + 0.5 * ay0 * t_est * t_est) if t_air + 2.5 > 15.0 else 0.0
+        else:
+            t_est = 15.0 if (y0 > 0.02 or vy0 > 0.15) else 2.9
+            y_vac = max(0.0, y0 + vy0 * t_est)
+        x_vac = vx0 * t_est + 0.5 * ax0 * t_est * t_est
+        return [
+            y0, force, angle, mass, log_mass, vx0, vy0, use_g, g,
+            ax0, ay0, liftoff, t_est, x_vac, y_vac,
+            k_over_m, log_km, rho, wind_x,
+        ]
 
     if lesson == "friction":
         y0 = max(0.0, float(params.get("initY", 0.0)))
         vx0 = float(params.get("initVelX", 10.0))
         mu = max(0.01, float(params.get("friction", 0.4)))
         g = max(0.1, float(params.get("gravity", 9.8)))
+        dec = mu * g
         t_fall = math.sqrt(2.0 * y0 / g)
-        x_ideal = vx0 * t_fall + math.copysign((vx0 * vx0) / (2.0 * mu * g), vx0) if abs(vx0) > 1e-6 else 0.0
-        return [y0, vx0, mu, g, t_fall, x_ideal, log_mass, k_over_m, log_km, rho, wind_x]
+        t_slide = abs(vx0) / dec
+        t_cap = min(25.0, t_fall + t_slide)
+        t_ground = max(0.0, min(t_slide, t_cap - t_fall))
+        sgn = 1.0 if vx0 >= 0.0 else -1.0
+        x_cap = vx0 * t_cap - sgn * 0.5 * dec * t_ground * t_ground
+        return [
+            y0, vx0, mu, g, dec, t_fall, t_slide, t_cap, x_cap,
+            log_mass, k_over_m, log_km, rho, wind_x,
+        ]
 
     # workEnergy
     h0 = float(params.get("initHeight", 10.0))

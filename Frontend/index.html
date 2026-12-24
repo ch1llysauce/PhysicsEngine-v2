@@ -54,6 +54,9 @@
       <button id="saveSceneBtn" type="button" class="btn btn-sm btn-ghost hidden" title="Save current experiment to backend">
         <span>Save</span>
       </button>
+      <button id="deleteSceneBtn" type="button" class="btn btn-sm btn-danger hidden" title="Delete selected saved scene from backend">
+        <span>Delete</span>
+      </button>
       <button id="shareBtn" type="button" class="btn btn-sm btn-ghost" title="Copy shareable experiment link">
         <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9.5l3-3"/><path d="M8.5 4.5l1.3-1.3a2.5 2.5 0 0 1 3.5 3.5L12 8"/><path d="M7.5 11.5l-1.3 1.3a2.5 2.5 0 0 1-3.5-3.5L4 8"/></svg>
         <span id="shareBtnLabel">Share</span>
@@ -159,7 +162,11 @@
       </div>
 
       <div class="slider-container">
-        <input type="range" id="replaySlider" class="replaySlide hidden" min="0" max="0" value="0" step="1" aria-label="Replay frame scrubber" />
+        <div id="replayTrackWrap" class="replay-track-wrap hidden">
+          <div id="replayTrackMarks" class="replay-track-marks" aria-hidden="true"></div>
+          <input type="range" id="replaySlider" class="replaySlide hidden" min="0" max="0" value="0" step="1" aria-label="Replay frame scrubber" />
+        </div>
+        <div id="replayKeyframes" class="replay-keyframes hidden" role="group" aria-label="Replay keyframes"></div>
       </div>
 
       <div id="sim-complete" class="export-bar hidden">

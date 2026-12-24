@@ -797,7 +797,35 @@ export function drawEquationGuide(ctx, guide, cssWidth, cssHeight, ppm = PIXELS_
 /**
  * Draws a clean light-themed live telemetry chart.
  */
-export function drawTelemetryChart(chartCanvas, frames, lesson, activeIndex = -1, ballIndex = 0) {
+const CHART_PAD = { top: 24, right: 12, bottom: 22, left: 38 };
+
+/**
+ * Maps a client X pointer position on the telemetry chart canvas to the nearest frame index.
+ */
+export function getChartFrameIndexFromX(chartCanvas, clientX, frames) {
+  if (!chartCanvas || !frames || frames.length < 2) return -1;
+  const rect = chartCanvas.getBoundingClientRect();
+  const w = chartCanvas.clientWidth || rect.width || 360;
+  const plotW = Math.max(1, w - CHART_PAD.left - CHART_PAD.right);
+  const localX = clientX - rect.left;
+  const frac = Math.min(1, Math.max(0, (localX - CHART_PAD.left) / plotW));
+  const lastT = (frames[frames.length - 1]?.time ?? 0) / 1000;
+  const maxT = Math.max(lastT, 0.5);
+  const targetMs = frac * maxT * 1000;
+
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < frames.length; i++) {
+    const dist = Math.abs((frames[i].time ?? 0) - targetMs);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+export function drawTelemetryChart(chartCanvas, frames, lesson, activeIndex = -1, ballIndex = 0, showGhost = false) {
   if (!chartCanvas) return;
   const dark = isDarkMode();
   const ctx = chartCanvas.getContext("2d");
@@ -814,7 +842,7 @@ export function drawTelemetryChart(chartCanvas, frames, lesson, activeIndex = -1
   ctx.fillStyle = dark ? "#14161a" : "#ffffff";
   ctx.fillRect(0, 0, w, h);
 
-  const pad = { top: 24, right: 12, bottom: 22, left: 38 };
+  const pad = CHART_PAD;
   const plotW = w - pad.left - pad.right;
   const plotH = h - pad.top - pad.bottom;
 
@@ -849,6 +877,10 @@ export function drawTelemetryChart(chartCanvas, frames, lesson, activeIndex = -1
   const seriesA = [];
   const seriesB = [];
   const seriesC = [];
+  const ghostSeriesA = [];
+  const ghostSeriesB = [];
+  const ghostSeriesC = [];
+  const includeGhost = Boolean(showGhost) && frames.some((f) => Boolean(f.ghosts?.[ballIndex] ?? f.ghosts?.[0]));
 
   for (const frame of frames) {
     const obj = frame.objects?.[ballIndex] ?? frame.objects?.[0];
@@ -862,16 +894,39 @@ export function drawTelemetryChart(chartCanvas, frames, lesson, activeIndex = -1
       seriesA.push({ t, v: tel.height });
       seriesB.push({ t, v: tel.speed });
     }
+
+    if (includeGhost) {
+      const gObj = frame.ghosts?.[ballIndex] ?? frame.ghosts?.[0];
+      if (gObj) {
+        const gTel = computeTelemetry(gObj);
+        if (isEnergy) {
+          ghostSeriesA.push({ t, v: gTel.pe });
+          ghostSeriesB.push({ t, v: gTel.ke });
+          ghostSeriesC.push({ t, v: gTel.totalE });
+        } else {
+          ghostSeriesA.push({ t, v: gTel.height });
+          ghostSeriesB.push({ t, v: gTel.speed });
+        }
+      }
+    }
   }
 
   const maxT = Math.max(seriesA[seriesA.length - 1].t, 0.5);
-  const allVals = [...seriesA, ...seriesB, ...seriesC].map((p) => p.v);
+  const allVals = [
+    ...seriesA,
+    ...seriesB,
+    ...seriesC,
+    ...ghostSeriesA,
+    ...ghostSeriesB,
+    ...ghostSeriesC
+  ].map((p) => p.v);
   const maxV = Math.max(...allVals, 1) * 1.1;
 
   const toX = (t) => pad.left + (t / maxT) * plotW;
   const toY = (v) => pad.top + plotH - (v / maxV) * plotH;
 
-  const plotLine = (pts, color, dashed = false, fillRgba = null) => {
+  const plotLine = (pts, color, dashed = false, fillRgba = null, dashPattern = [4, 3], lineWidth = 2) => {
+    if (pts.length === 0) return;
     if (fillRgba && pts.length > 1) {
       ctx.beginPath();
       ctx.moveTo(toX(pts[0].t), pad.top + plotH);
@@ -890,10 +945,10 @@ export function drawTelemetryChart(chartCanvas, frames, lesson, activeIndex = -1
       else ctx.lineTo(x, y);
     });
     ctx.strokeStyle = color;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = lineWidth;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
-    if (dashed) ctx.setLineDash([4, 3]);
+    if (dashed) ctx.setLineDash(dashPattern);
     ctx.stroke();
     ctx.setLineDash([]);
   };
@@ -901,23 +956,40 @@ export function drawTelemetryChart(chartCanvas, frames, lesson, activeIndex = -1
   const lineGreen = dark ? "#3b9d5e" : "#15803d";
   const lineBlue = dark ? "#6b93d6" : "#1b4db3";
   const lineAmber = dark ? "#d97706" : "#b45309";
+  const ghostGreen = dark ? "rgba(59, 157, 94, 0.55)" : "rgba(21, 128, 61, 0.45)";
+  const ghostBlue = dark ? "rgba(107, 147, 214, 0.55)" : "rgba(27, 77, 179, 0.45)";
+  const ghostAmber = dark ? "rgba(217, 119, 6, 0.55)" : "rgba(180, 83, 9, 0.45)";
+  const ghostLegendColor = dark ? "#94a3b8" : "#64748b";
 
   if (isEnergy) {
+    if (includeGhost) {
+      plotLine(ghostSeriesC, ghostAmber, true, null, [3, 3], 1.5);
+      plotLine(ghostSeriesA, ghostGreen, true, null, [3, 3], 1.5);
+      plotLine(ghostSeriesB, ghostBlue, true, null, [3, 3], 1.5);
+    }
     plotLine(seriesC, lineAmber, true);
     plotLine(seriesA, lineGreen, false, "rgba(21, 128, 61, 0.08)");
     plotLine(seriesB, lineBlue, false, "rgba(27, 77, 179, 0.08)");
-    drawChartLegend(ctx, w, [
+    const legendItems = [
       { label: "PE (J)", color: lineGreen },
       { label: "KE (J)", color: lineBlue },
       { label: "Total", color: lineAmber }
-    ]);
+    ];
+    if (includeGhost) legendItems.push({ label: "Ghost", color: ghostLegendColor, dashed: true });
+    drawChartLegend(ctx, w, legendItems);
   } else {
+    if (includeGhost) {
+      plotLine(ghostSeriesA, ghostGreen, true, null, [3, 3], 1.5);
+      plotLine(ghostSeriesB, ghostBlue, true, null, [3, 3], 1.5);
+    }
     plotLine(seriesA, lineGreen, false, "rgba(21, 128, 61, 0.08)");
     plotLine(seriesB, lineBlue, false, "rgba(27, 77, 179, 0.08)");
-    drawChartLegend(ctx, w, [
+    const legendItems = [
       { label: "Height (m)", color: lineGreen },
       { label: "Speed (m/s)", color: lineBlue }
-    ]);
+    ];
+    if (includeGhost) legendItems.push({ label: "Ghost", color: ghostLegendColor, dashed: true });
+    drawChartLegend(ctx, w, legendItems);
   }
 
   ctx.fillStyle = dark ? "#94a3b8" : "#64748b";
@@ -934,12 +1006,18 @@ export function drawTelemetryChart(chartCanvas, frames, lesson, activeIndex = -1
   if (activeIndex >= 0 && activeIndex < frames.length) {
     const tActive = (frames[activeIndex].time ?? 0) / 1000;
     const xCur = toX(tActive);
-    ctx.strokeStyle = dark ? "#f8fafc" : "#0f172a";
+    const cursorColor = dark ? "#f8fafc" : "#0f172a";
+    ctx.strokeStyle = cursorColor;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(xCur, pad.top);
     ctx.lineTo(xCur, pad.top + plotH);
     ctx.stroke();
+
+    ctx.fillStyle = cursorColor;
+    ctx.beginPath();
+    ctx.arc(xCur, pad.top, 3.5, 0, Math.PI * 2);
+    ctx.fill();
   }
 }
 
@@ -956,7 +1034,12 @@ function drawChartLegend(ctx, width, items) {
     ctx.fillText(item.label, x, 11);
     const textW = ctx.measureText(item.label).width;
     ctx.fillStyle = item.color;
-    ctx.fillRect(x - textW - 14, 7, 10, 7);
-    x -= textW + 24;
+    if (item.dashed) {
+      ctx.fillRect(x - textW - 14, 10, 4, 2);
+      ctx.fillRect(x - textW - 8, 10, 4, 2);
+    } else {
+      ctx.fillRect(x - textW - 14, 7, 10, 7);
+    }
+    x -= textW + 22;
   }
 }

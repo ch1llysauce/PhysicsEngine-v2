@@ -107,8 +107,11 @@ def sample_lesson_params(lesson: str, rng: np.random.Generator) -> Dict[str, Any
         }
 
     if lesson == "forces":
-        # Keep mass >= 0.15 for realistic force runs within training bounds
-        f_mass = float(rng.uniform(0.2, 6.0))
+        # Sample realistic mass range across presets + custom masses within training bounds
+        if rng.random() < 0.35:
+            f_mass = mass if mass >= 0.15 else float(rng.uniform(0.3, 6.0))
+        else:
+            f_mass = float(10.0 ** rng.uniform(np.log10(0.2), np.log10(6.5)))
         return {
             **base,
             "mass": f_mass,
@@ -154,11 +157,12 @@ def train_and_save_models(
 
     for lesson in VALID_LESSONS:
         t_lesson = time.perf_counter()
+        target_samples = int(samples_per_lesson * (1.8 if lesson in ("forces", "friction") else 1.0))
         X_list: List[List[float]] = []
         y_dx: List[float] = []
         y_dy: List[float] = []
 
-        for _ in range(samples_per_lesson):
+        for _ in range(target_samples):
             p = sample_lesson_params(lesson, rng)
             dx, out_y = simulate_outcome(lesson, p)
             # Filter rare extreme runaway force trajectories (> 250m) from training set
@@ -175,8 +179,12 @@ def train_and_save_models(
         idx = np.arange(len(X))
         train_idx, val_idx = train_test_split(idx, test_size=0.2, random_state=seed)
 
+        max_iter = 500 if lesson in ("forces", "friction") else 350
+        max_depth = 10 if lesson in ("forces", "friction") else 8
+        min_leaf = 8 if lesson in ("forces", "friction") else 12
+
         model_x = HistGradientBoostingRegressor(
-            max_iter=350, max_depth=8, learning_rate=0.06, min_samples_leaf=12, random_state=seed
+            max_iter=max_iter, max_depth=max_depth, learning_rate=0.05, min_samples_leaf=min_leaf, random_state=seed
         )
         model_x.fit(X[train_idx], yx[train_idx])
         pred_x = model_x.predict(X[val_idx])
@@ -186,7 +194,7 @@ def train_and_save_models(
         predict_y = lesson in ("freefall", "workEnergy", "forces")
         if predict_y:
             model_y = HistGradientBoostingRegressor(
-                max_iter=350, max_depth=8, learning_rate=0.06, min_samples_leaf=12, random_state=seed
+                max_iter=max_iter, max_depth=max_depth, learning_rate=0.05, min_samples_leaf=min_leaf, random_state=seed
             )
             model_y.fit(X[train_idx], yy[train_idx])
             pred_y = model_y.predict(X[val_idx])

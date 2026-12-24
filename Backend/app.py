@@ -33,18 +33,28 @@ MAX_SCENES = 50
 
 app = Flask(__name__)
 
-# Restrict CORS to local frontend dev origins only
+# Allow localhost dev origins, Vercel preview/prod domains, and any custom ALLOWED_ORIGINS env entries
+_allowed_origins: List[str] = [
+    r"^http://localhost(:\d+)?$",
+    r"^http://127\.0\.0\.1(:\d+)?$",
+    r"^https://[a-zA-Z0-9-]+\.vercel\.app$",
+]
+_extra_origins = os.environ.get("ALLOWED_ORIGINS", "")
+for _origin in _extra_origins.split(","):
+    _cleaned = _origin.strip().rstrip("/")
+    if _cleaned:
+        _allowed_origins.append(_cleaned)
+
 CORS(
     app,
-    resources={
-        r"/*": {
-            "origins": [
-                r"^http://localhost(:\d+)?$",
-                r"^http://127\.0\.0\.1(:\d+)?$",
-            ]
-        }
-    },
+    resources={r"/*": {"origins": _allowed_origins}},
 )
+
+# Preload model at import time so WSGI workers (e.g., gunicorn) serve /predict immediately
+try:
+    load_model_bundle()
+except FileNotFoundError as exc:
+    print(f"Warning: {exc}")
 
 
 def _read_scenes() -> List[Dict[str, Any]]:
@@ -188,11 +198,7 @@ def delete_scene(scene_id: str):
 
 
 if __name__ == "__main__":
-    # Preload model at startup if present so first /predict is instant
-    try:
-        load_model_bundle()
-    except FileNotFoundError as exc:
-        print(f"Warning: {exc}")
-    host = os.environ.get("PHYSICS_API_HOST", "127.0.0.1")
-    port = int(os.environ.get("PHYSICS_API_PORT", "5000"))
+    default_host = "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1"
+    host = os.environ.get("PHYSICS_API_HOST", default_host)
+    port = int(os.environ.get("PORT", os.environ.get("PHYSICS_API_PORT", "5000")))
     app.run(host=host, port=port, debug=False)

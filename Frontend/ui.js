@@ -831,12 +831,13 @@ export function updateTelemetryReadout(obj, timeSec) {
   set("telEnergy", `${tel.pe.toFixed(1)} / ${tel.ke.toFixed(1)} J`);
 }
 
-export function syncMlStatusUI({ online, modelLoaded, mlCompare, hasChallenge, isRunning }) {
+export function syncMlStatusUI({ online, modelLoaded, mlCompare, hasChallenge, isRunning, hasSelectedSavedScene = false }) {
   const chip = document.getElementById("mlStatusChip");
   const textEl = document.getElementById("mlStatusText");
   const toggle = document.getElementById("mlCompareToggle");
   const wrap = document.getElementById("mlCompareWrap");
   const saveBtn = document.getElementById("saveSceneBtn");
+  const deleteBtn = document.getElementById("deleteSceneBtn");
 
   const ready = Boolean(online && modelLoaded);
   if (chip) {
@@ -844,7 +845,7 @@ export function syncMlStatusUI({ online, modelLoaded, mlCompare, hasChallenge, i
     chip.classList.toggle("hidden", ready);
     chip.classList.toggle("online", ready);
     chip.classList.toggle("offline", !ready);
-    chip.title = "Start Backend/app.py and click to reconnect";
+    chip.title = "ML backend offline. Click to reconnect";
   }
   if (textEl) {
     textEl.textContent = "Model Offline · Retry";
@@ -858,6 +859,9 @@ export function syncMlStatusUI({ online, modelLoaded, mlCompare, hasChallenge, i
   }
   if (saveBtn) {
     saveBtn.classList.toggle("hidden", !online);
+  }
+  if (deleteBtn) {
+    deleteBtn.classList.toggle("hidden", !online || !hasSelectedSavedScene);
   }
 }
 
@@ -1202,6 +1206,16 @@ export function syncActionButtons({ hasLesson, hasObjects, objectCount = 0, isSt
   if (slider) {
     slider.classList.toggle("hidden", !hasFrames || (isStarted && !isFinished));
   }
+
+  const trackWrapEl = document.getElementById("replayTrackWrap");
+  if (trackWrapEl) {
+    trackWrapEl.classList.toggle("hidden", !hasFrames || (isStarted && !isFinished));
+  }
+
+  const keyframesEl = document.getElementById("replayKeyframes");
+  if (keyframesEl) {
+    keyframesEl.classList.toggle("hidden", !hasFrames || (isStarted && !isFinished));
+  }
 }
 
 let lastRenderedLatex = "";
@@ -1315,4 +1329,167 @@ export function updateEquationPanel(lesson, activeEqId, params, obj, simTime, sh
     }
   }
   return !isChallenge && showGuide ? res.guide : null;
+}
+
+let lastKeyframeSignature = "";
+
+/**
+ * Extracts chronological keyframe markers (Start, Peak/Bounce Peak, Impact, Stop/End)
+ * for the selected ball from recorded simulation snapshots.
+ */
+export function extractKeyframes(frames, ballIndex = 0) {
+  if (!Array.isArray(frames) || frames.length < 2) return [];
+
+  const getBall = (frame) => frame?.objects?.[ballIndex] ?? frame?.objects?.[0] ?? null;
+  const getHeight = (obj) => (obj ? Math.max(0, (obj.y ?? 0) - (obj.radius ?? 0)) : 0);
+  const getSpeed = (obj) => (obj ? Math.hypot(obj.vx ?? 0, obj.vy ?? 0) : 0);
+
+  const firstObj = getBall(frames[0]);
+  const startHeight = getHeight(firstObj);
+
+  let impactIdx = -1;
+  let globalPeakIdx = -1;
+  let globalPeakHeight = startHeight;
+  let stopIdx = -1;
+  let hasMoved = getSpeed(firstObj) > 0.05;
+
+  for (let i = 1; i < frames.length; i++) {
+    const obj = getBall(frames[i]);
+    if (!obj) continue;
+
+    const h = getHeight(obj);
+    const speed = getSpeed(obj);
+    if (speed > 0.05) hasMoved = true;
+
+    if (h > globalPeakHeight) {
+      globalPeakHeight = h;
+      globalPeakIdx = i;
+    }
+
+    if (impactIdx === -1 && obj.firstImpactTime !== null && obj.firstImpactTime !== undefined) {
+      impactIdx = i;
+    }
+
+    if (stopIdx === -1) {
+      const settledOnGround = Boolean(obj.restingOnGround) && speed <= 0.03;
+      const horizontalHalt = hasMoved && h <= 0.02 && speed <= 0.02;
+      if (settledOnGround || horizontalHalt) {
+        stopIdx = i;
+      }
+    }
+  }
+
+  let peakEvent = null;
+  if (globalPeakIdx > 0 && globalPeakHeight > startHeight + 0.05) {
+    peakEvent = { id: "peak", label: "Peak", frameIndex: globalPeakIdx };
+  } else if (impactIdx > 0) {
+    let bouncePeakIdx = -1;
+    let bouncePeakHeight = 0.05;
+    for (let i = impactIdx + 1; i < frames.length; i++) {
+      const h = getHeight(getBall(frames[i]));
+      if (h > bouncePeakHeight) {
+        bouncePeakHeight = h;
+        bouncePeakIdx = i;
+      }
+    }
+    if (bouncePeakIdx > impactIdx) {
+      peakEvent = { id: "bounce-peak", label: "Bounce Peak", frameIndex: bouncePeakIdx };
+    }
+  }
+
+  const rawEvents = [{ id: "start", label: "Start", frameIndex: 0 }];
+  if (impactIdx > 0) rawEvents.push({ id: "impact", label: "Impact", frameIndex: impactIdx });
+  if (peakEvent) rawEvents.push(peakEvent);
+
+  const endIdx = frames.length - 1;
+  if (stopIdx > 0) {
+    rawEvents.push({ id: "stop", label: "Stop", frameIndex: stopIdx });
+  } else if (endIdx > 0) {
+    rawEvents.push({ id: "end", label: "End", frameIndex: endIdx });
+  }
+
+  rawEvents.sort((a, b) => a.frameIndex - b.frameIndex);
+
+  const deduped = [];
+  const seenFrames = new Set();
+  for (const ev of rawEvents) {
+    if (seenFrames.has(ev.frameIndex)) continue;
+    seenFrames.add(ev.frameIndex);
+    deduped.push({
+      id: ev.id,
+      label: ev.label,
+      frameIndex: ev.frameIndex,
+      timeSec: (frames[ev.frameIndex]?.time ?? 0) / 1000
+    });
+  }
+  return deduped;
+}
+
+export function renderReplayKeyframes(keyframes, activeFrameIdx, visible, onJumpFrame, totalFrames = 0) {
+  const container = document.getElementById("replayKeyframes");
+  const marksEl = document.getElementById("replayTrackMarks");
+  const wrapEl = document.getElementById("replayTrackWrap");
+  if (!container) return;
+
+  if (!visible || !keyframes || keyframes.length === 0) {
+    container.classList.add("hidden");
+    if (wrapEl) wrapEl.classList.add("hidden");
+    if (lastKeyframeSignature !== "") {
+      lastKeyframeSignature = "";
+      container.innerHTML = "";
+      if (marksEl) marksEl.innerHTML = "";
+    }
+    return;
+  }
+
+  container.classList.remove("hidden");
+  if (wrapEl) wrapEl.classList.remove("hidden");
+
+  const inferredMax = keyframes[keyframes.length - 1]?.frameIndex ?? 0;
+  const frameCount = totalFrames > 1 ? totalFrames : inferredMax + 1;
+  const denom = Math.max(1, frameCount - 1);
+
+  const sig = `${frameCount}|` + keyframes.map((k) => `${k.id}:${k.frameIndex}:${k.timeSec.toFixed(2)}`).join("|");
+  if (sig !== lastKeyframeSignature) {
+    lastKeyframeSignature = sig;
+    container.innerHTML = keyframes
+      .map(
+        (kf) => `
+          <button type="button" class="keyframe-btn" data-kf-id="${kf.id}" data-kf-index="${kf.frameIndex}" title="Jump to ${kf.label} at ${kf.timeSec.toFixed(2)}s">
+            <span class="kf-dot" aria-hidden="true"></span>
+            <span>${kf.label}</span>
+            <span class="kf-time">${kf.timeSec.toFixed(2)}s</span>
+          </button>
+        `
+      )
+      .join("");
+
+    if (marksEl) {
+      marksEl.innerHTML = keyframes
+        .map((kf) => {
+          const ratio = Math.min(1, Math.max(0, kf.frameIndex / denom));
+          return `<span class="replay-mark" data-kf-id="${kf.id}" data-kf-index="${kf.frameIndex}" style="--kf-pos:${ratio.toFixed(4)}"></span>`;
+        })
+        .join("");
+    }
+
+    container.querySelectorAll(".keyframe-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = parseInt(btn.dataset.kfIndex, 10);
+        if (!Number.isNaN(idx)) onJumpFrame(idx);
+      });
+    });
+  }
+
+  container.querySelectorAll(".keyframe-btn").forEach((btn) => {
+    const idx = parseInt(btn.dataset.kfIndex, 10);
+    btn.classList.toggle("active", idx === activeFrameIdx);
+  });
+
+  if (marksEl) {
+    marksEl.querySelectorAll(".replay-mark").forEach((mark) => {
+      const idx = parseInt(mark.dataset.kfIndex, 10);
+      mark.classList.toggle("active", idx === activeFrameIdx);
+    });
+  }
 }
