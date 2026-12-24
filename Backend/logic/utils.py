@@ -14,23 +14,23 @@ DEFAULT_RADIUS_M = 0.75
 
 VALID_LESSONS = ("freefall", "kinematics", "forces", "friction", "workEnergy")
 
-# Explicit training bounds per feature used to honestly detect Out-of-Distribution (OOD) inputs.
+# Explicit training bounds aligned with simulator sliders, planet presets, and built-in demos.
 IN_DIST_BOUNDS: Dict[str, Tuple[float, float, str]] = {
-    "initHeight": (0.0, 25.0, "m"),
-    "initY": (0.0, 20.0, "m"),
-    "initVel": (-10.0, 15.0, "m/s"),
-    "initVelX": (-12.0, 18.0, "m/s"),
-    "initVelY": (-10.0, 18.0, "m/s"),
-    "gravity": (1.5, 14.0, "m/s²"),
-    "accelX": (-5.0, 5.0, "m/s²"),
-    "accelY": (-14.0, -1.5, "m/s²"),
-    "restitution": (0.1, 0.95, "e"),
-    "friction": (0.1, 1.0, "μ"),
-    "mass": (0.002, 8.0, "kg"),
-    "force": (2.0, 24.0, "N"),
-    "angle": (-35.0, 75.0, "°"),
-    "airDensity": (0.0, 1.5, "kg/m³"),
-    "windX": (-10.0, 10.0, "m/s"),
+    "initHeight": (0.0, 50.0, "m"),
+    "initY": (0.0, 30.0, "m"),
+    "initVel": (-25.0, 25.0, "m/s"),
+    "initVelX": (-20.0, 25.0, "m/s"),
+    "initVelY": (-15.0, 25.0, "m/s"),
+    "gravity": (1.0, 25.0, "m/s²"),
+    "accelX": (-10.0, 10.0, "m/s²"),
+    "accelY": (-25.0, -1.0, "m/s²"),
+    "restitution": (0.0, 1.0, "e"),
+    "friction": (0.05, 1.5, "μ"),
+    "mass": (0.002, 10.0, "kg"),
+    "force": (0.5, 40.0, "N"),
+    "angle": (-90.0, 90.0, "°"),
+    "airDensity": (0.0, 2.0, "kg/m³"),
+    "windX": (-15.0, 15.0, "m/s"),
 }
 
 LESSON_METRICS: Dict[str, str] = {

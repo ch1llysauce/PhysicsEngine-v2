@@ -893,7 +893,7 @@ export function renderSavedScenesDropdown(scenes) {
     .join("");
 }
 
-function formatFriendlyOodReasons(reasons) {
+function formatFriendlyOodReasons(reasons, withBounds = false) {
   if (!reasons || reasons.length === 0) return "";
   const niceNames = {
     initHeight: "Drop Height",
@@ -914,13 +914,17 @@ function formatFriendlyOodReasons(reasons) {
   };
   return reasons
     .map((r) => {
+      if (r.startsWith("zero-gravity")) return "Zero-gravity mode";
       const m = r.match(/^([a-zA-Z]+)=([^\s]+)\s+([^\s]+)\s+outside\s+\[([^,]+),\s*([^\]]+)\]$/);
       if (!m) return r;
       const [, key, val, unit, lo, hi] = m;
       const label = niceNames[key] ?? key;
-      return `${label} ${val} ${unit} (trained on ${lo} to ${hi} ${unit})`;
+      const unitStr = unit ? ` ${unit}` : "";
+      return withBounds
+        ? `${label} ${val}${unitStr} (typical: ${lo} to ${hi}${unitStr})`
+        : `${label} ${val}${unitStr}`;
     })
-    .join(" · ");
+    .join(", ");
 }
 
 function formatChosenParams(chosenParams) {
@@ -1045,12 +1049,13 @@ export function updatePredictionCard({
       }
 
       if (!challenge && mlCompare && mlPrediction) {
+        const detailedOod = !mlPrediction.inDistribution ? formatFriendlyOodReasons(mlPrediction.oodReasons, true) : "";
+        const shortOod = !mlPrediction.inDistribution ? formatFriendlyOodReasons(mlPrediction.oodReasons, false) : "";
         const distBadge = mlPrediction.inDistribution
-          ? `<span class="badge badge-good" title="Inputs are within the model's trained physics range">High Confidence</span>`
-          : `<span class="badge badge-mid" title="Inputs are outside the model's training range, so its guess may drift">Unfamiliar Range</span>`;
-        const friendlyOod = !mlPrediction.inDistribution ? formatFriendlyOodReasons(mlPrediction.oodReasons) : "";
-        const oodHtml = friendlyOod
-          ? `<span class="ml-ood-note">Outside training data: ${friendlyOod}</span>`
+          ? `<span class="badge badge-good" title="Inputs are within the model's normal physics range">High Confidence</span>`
+          : `<span class="badge badge-mid" title="${detailedOod || "Inputs are beyond typical values, so the model estimate may drift"}">Extreme Input</span>`;
+        const oodHtml = shortOod
+          ? `<span class="ml-ood-note" title="${detailedOod}">Model estimate may drift (${shortOod})</span>`
           : "";
         const typicalErr = `Typical error: ±${mlPrediction.modelMaeMeters.toFixed(2)} m`;
 

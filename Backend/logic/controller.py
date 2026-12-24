@@ -49,27 +49,29 @@ def _sample_object(rng: np.random.Generator) -> Tuple[float, float, float]:
     if rng.random() < 0.55:
         p = OBJECT_PROFILES[int(rng.integers(0, len(OBJECT_PROFILES)))]
         return p["mass"], p["physRadius"], p["dragCoeff"]
-    mass = float(10.0 ** rng.uniform(np.log10(0.003), np.log10(7.5)))
+    mass = float(10.0 ** rng.uniform(np.log10(0.002), np.log10(10.0)))
     phys_radius = float(rng.uniform(0.018, 0.14))
     drag_coeff = float(rng.uniform(0.42, 0.58))
     return mass, phys_radius, drag_coeff
 
 
 def _sample_env(rng: np.random.Generator) -> Tuple[float, bool, float, float]:
-    # Mix Earth (9.8), Moon (1.62), Mars (3.72), and continuous gravity in [1.5, 14.0]
+    # Mix Earth (9.8), Moon (1.62), Mars (3.72), Jupiter (24.79), and continuous gravity in [1.0, 25.0]
     r = rng.random()
-    if r < 0.45:
+    if r < 0.42:
         gravity, rho = 9.8, 1.225
-    elif r < 0.60:
+    elif r < 0.55:
         gravity, rho = 3.72, 0.02
-    elif r < 0.72:
+    elif r < 0.66:
         gravity, rho = 1.62, 0.0
+    elif r < 0.76:
+        gravity, rho = 24.79, 1.5
     else:
-        gravity = float(rng.uniform(1.5, 14.0))
-        rho = float(rng.uniform(0.0, 1.45))
+        gravity = float(rng.uniform(1.0, 25.0))
+        rho = float(rng.uniform(0.0, 2.0))
 
     air_drag = bool(rng.random() < 0.65)
-    wind_x = float(rng.uniform(-10.0, 10.0)) if (air_drag and rho > 0.0 and rng.random() < 0.65) else 0.0
+    wind_x = float(rng.uniform(-15.0, 15.0)) if (air_drag and rho > 0.0 and rng.random() < 0.65) else 0.0
     return gravity, air_drag, rho, wind_x
 
 
@@ -91,57 +93,56 @@ def sample_lesson_params(lesson: str, rng: np.random.Generator) -> Dict[str, Any
     if lesson == "freefall":
         return {
             **base,
-            "initHeight": float(rng.uniform(0.5, 25.0)),
-            "initVel": float(rng.uniform(-10.0, 15.0)) if rng.random() < 0.55 else 0.0,
-            "restitution": float(rng.uniform(0.1, 0.95)),
+            "initHeight": float(rng.uniform(0.0, 50.0)),
+            "initVel": float(rng.uniform(-25.0, 25.0)) if rng.random() < 0.6 else 0.0,
+            "restitution": float(rng.uniform(0.0, 1.0)),
         }
 
     if lesson == "kinematics":
         return {
             **base,
-            "initY": float(rng.uniform(0.0, 20.0)) if rng.random() < 0.6 else 0.0,
-            "initVelX": float(rng.uniform(-12.0, 18.0)),
-            "initVelY": float(rng.uniform(-6.0, 18.0)),
-            "accelX": float(rng.uniform(-4.0, 4.0)) if rng.random() < 0.25 else 0.0,
+            "initY": float(rng.uniform(0.0, 30.0)) if rng.random() < 0.55 else 0.0,
+            "initVelX": float(rng.uniform(-20.0, 25.0)),
+            "initVelY": float(rng.uniform(-15.0, 25.0)),
+            "accelX": float(rng.uniform(-10.0, 10.0)) if rng.random() < 0.25 else 0.0,
             "accelY": -gravity,
         }
 
     if lesson == "forces":
-        # Sample realistic mass range across presets + custom masses within training bounds
         if rng.random() < 0.35:
-            f_mass = mass if mass >= 0.15 else float(rng.uniform(0.3, 6.0))
+            f_mass = mass if mass >= 0.15 else float(rng.uniform(0.3, 10.0))
         else:
-            f_mass = float(10.0 ** rng.uniform(np.log10(0.2), np.log10(6.5)))
+            f_mass = float(10.0 ** rng.uniform(np.log10(0.2), np.log10(10.0)))
         return {
             **base,
             "mass": f_mass,
-            "initY": float(rng.uniform(0.0, 15.0)) if rng.random() < 0.5 else 0.0,
-            "force": float(rng.uniform(2.0, 24.0)),
-            "angle": float(rng.uniform(-35.0, 75.0)),
-            "initVelX": float(rng.uniform(-8.0, 8.0)) if rng.random() < 0.4 else 0.0,
-            "initVelY": float(rng.uniform(-6.0, 8.0)) if rng.random() < 0.4 else 0.0,
+            "initY": float(rng.uniform(0.0, 30.0)) if rng.random() < 0.4 else 0.0,
+            "force": float(rng.uniform(0.5, 40.0)),
+            "angle": float(rng.uniform(-90.0, 90.0)),
+            "initVelX": float(rng.uniform(-15.0, 15.0)) if rng.random() < 0.4 else 0.0,
+            "initVelY": float(rng.uniform(-15.0, 15.0)) if rng.random() < 0.4 else 0.0,
             "useGravity": True,
         }
 
     if lesson == "friction":
         return {
             **base,
-            "initY": float(rng.uniform(0.0, 10.0)) if rng.random() < 0.35 else 0.0,
-            "initVelX": float(rng.uniform(1.0, 18.0)),
-            "friction": float(rng.uniform(0.1, 1.0)),
+            "initY": float(rng.uniform(0.0, 30.0)) if rng.random() < 0.3 else 0.0,
+            "initVelX": float(rng.uniform(0.0, 25.0)),
+            "friction": float(rng.uniform(0.05, 1.5)),
         }
 
     # workEnergy
     return {
         **base,
-        "initHeight": float(rng.uniform(0.5, 25.0)),
-        "initVelX": float(rng.uniform(-10.0, 10.0)) if rng.random() < 0.45 else 0.0,
-        "restitution": float(rng.uniform(0.1, 0.95)),
+        "initHeight": float(rng.uniform(0.0, 50.0)),
+        "initVelX": float(rng.uniform(-15.0, 15.0)) if rng.random() < 0.45 else 0.0,
+        "restitution": float(rng.uniform(0.0, 1.0)),
     }
 
 
 def train_and_save_models(
-    samples_per_lesson: int = 2400, seed: int = 42, save_path: Path = MODEL_PATH
+    samples_per_lesson: int = 3600, seed: int = 42, save_path: Path = MODEL_PATH
 ) -> Dict[str, Any]:
     rng = np.random.default_rng(seed)
     t0 = time.perf_counter()
@@ -162,11 +163,12 @@ def train_and_save_models(
         y_dx: List[float] = []
         y_dy: List[float] = []
 
+        max_dist = 2500.0 if lesson == "forces" else 400.0
         for _ in range(target_samples):
             p = sample_lesson_params(lesson, rng)
             dx, out_y = simulate_outcome(lesson, p)
-            # Filter rare extreme runaway force trajectories (> 250m) from training set
-            if abs(dx) > 250.0 or abs(out_y) > 250.0 or not (np.isfinite(dx) and np.isfinite(out_y)):
+            # Filter extreme runaway trajectories (> 2500m in forces, > 400m elsewhere)
+            if abs(dx) > max_dist or abs(out_y) > max_dist or not (np.isfinite(dx) and np.isfinite(out_y)):
                 continue
             X_list.append(extract_features(lesson, p))
             y_dx.append(dx)
@@ -345,7 +347,22 @@ def solve_challenge_with_ml(
     else:
         pred_ys = np.zeros_like(pred_xs)
 
-    dists = np.hypot(pred_xs - float(target_x), pred_ys - float(target_y))
+    tx = float(target_x)
+    ty = float(target_y)
+    if lesson == "forces" and ty > 0.5:
+        # Forces Challenge checks closest approach along the trajectory from start -> predicted endpoint
+        init_y = float(base_params.get("initY", 0.0))
+        seg_x = pred_xs - init_x
+        seg_y = pred_ys - init_y
+        seg_len_sq = np.maximum(1e-6, seg_x * seg_x + seg_y * seg_y)
+        to_tx = tx - init_x
+        to_ty = ty - init_y
+        proj = np.clip((to_tx * seg_x + to_ty * seg_y) / seg_len_sq, 0.0, 1.0)
+        closest_x = init_x + proj * seg_x
+        closest_y = init_y + proj * seg_y
+        dists = np.hypot(closest_x - tx, closest_y - ty)
+    else:
+        dists = np.hypot(pred_xs - tx, pred_ys - ty)
     best_idx = int(np.argmin(dists))
 
     return {
