@@ -2576,8 +2576,10 @@ function applyTheme(theme) {
 
   const labelEl = document.getElementById("themeBtnLabel");
   const iconEl = document.getElementById("themeIcon");
+  const themeMetaEl = document.getElementById("themeColorMeta");
   if (labelEl) labelEl.textContent = isDark ? "Light" : "Dark";
   if (iconEl) iconEl.innerHTML = isDark ? SUN_PATH : MOON_PATH;
+  if (themeMetaEl) themeMetaEl.setAttribute("content", isDark ? "#121316" : "#f5f4f0");
 
   renderScene();
   drawTelemetryChart(
@@ -2663,3 +2665,9 @@ if (isSupabaseConfigured()) {
 }
 refreshBackendStatus(false);
 requestAnimationFrame(tick);
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+}
