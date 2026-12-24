@@ -1,6 +1,6 @@
 {
-  "name": "2D Physics Lab v2",
-  "short_name": "PhysicsLab v2",
+  "name": "2D PhysicsLab v2",
+  "short_name": "2D PhysicsLab v2",
   "description": "Interactive 2D classical mechanics simulator in SI units with live LaTeX equations, air drag ghosts, keyframe replay, and ML predictions.",
   "start_url": "./",
   "scope": "./",
