@@ -20,15 +20,16 @@ export const LESSON_EQUATIONS = {
         const h1 = e * e * hEff;
         const substituted =
           Math.abs(vy0) < 0.01
-            ? `h₁ = (${e.toFixed(2)})² × ${h0.toFixed(2)} = ${h1.toFixed(2)} m`
-            : `h₁ = (${e.toFixed(2)})² × (${h0.toFixed(2)} + ${vy0.toFixed(1)}²/(2×${g.toFixed(1)})) = ${h1.toFixed(2)} m`;
+            ? `h₁ = (${e.toFixed(2)})² × ${h0.toFixed(2)}`
+            : `h₁ = (${e.toFixed(2)})² × (${h0.toFixed(2)} + ${vy0.toFixed(1)}²/(2×${g.toFixed(1)}))`;
         const substitutedLatex =
           Math.abs(vy0) < 0.01
-            ? String.raw`h_1 = (${e.toFixed(2)})^2 \times ${h0.toFixed(2)} = ${h1.toFixed(2)}\text{ m}`
-            : String.raw`h_1 = (${e.toFixed(2)})^2 \left(${h0.toFixed(2)} + \frac{(${vy0.toFixed(1)})^2}{2(${g.toFixed(1)})}\right) = ${h1.toFixed(2)}\text{ m}`;
+            ? String.raw`h_1 = (${e.toFixed(2)})^2 \times ${h0.toFixed(2)}`
+            : String.raw`h_1 = (${e.toFixed(2)})^2 \left(${h0.toFixed(2)} + \frac{(${vy0.toFixed(1)})^2}{2(${g.toFixed(1)})}\right)`;
         return {
           substituted,
           substitutedLatex,
+          result: `= ${h1.toFixed(2)} m`,
           guide: { type: "heightLine", y: h1, x: x0, label: `Formula h₁ = ${h1.toFixed(2)} m` }
         };
       }
@@ -45,8 +46,9 @@ export const LESSON_EQUATIONS = {
         const yCalc = Math.max(0, h0 + v0 * t - 0.5 * g * t * t);
         const actualH = obj ? Math.max(0, obj.y - obj.radius) : yCalc;
         return {
-          substituted: `y(${t.toFixed(2)}s) = ${h0.toFixed(1)} + ${v0.toFixed(1)}(${t.toFixed(2)}) − ½(${g.toFixed(1)})(${t.toFixed(2)})² → ${actualH.toFixed(2)} m`,
-          substitutedLatex: String.raw`y(${t.toFixed(2)}) = ${h0.toFixed(1)} + (${v0.toFixed(1)})(${t.toFixed(2)}) - \frac{1}{2}(${g.toFixed(1)})(${t.toFixed(2)})^2 \;\rightarrow\; ${actualH.toFixed(2)}\text{ m}`,
+          substituted: `y(${t.toFixed(2)}s) = ${h0.toFixed(1)} + ${v0.toFixed(1)}(${t.toFixed(2)}) − ½(${g.toFixed(1)})(${t.toFixed(2)})²`,
+          substitutedLatex: String.raw`y(${t.toFixed(2)}) = ${h0.toFixed(1)} + (${v0.toFixed(1)})(${t.toFixed(2)}) - \frac{1}{2}(${g.toFixed(1)})(${t.toFixed(2)})^2`,
+          result: `= ${actualH.toFixed(2)} m`,
           guide: { type: "heightLine", y: actualH, x: Number(params.initX ?? 4), label: `Current y = ${actualH.toFixed(2)} m` }
         };
       }
@@ -61,8 +63,9 @@ export const LESSON_EQUATIONS = {
         const v0 = Number(params.initVel ?? 0);
         const vyNow = obj ? obj.vy : v0 - g * t;
         return {
-          substituted: `v(${t.toFixed(2)}s) = ${v0.toFixed(1)} − (${g.toFixed(1)})(${t.toFixed(2)}) → live vy = ${vyNow.toFixed(2)} m/s`,
-          substitutedLatex: String.raw`v(${t.toFixed(2)}) = ${v0.toFixed(1)} - (${g.toFixed(1)})(${t.toFixed(2)}) \;\rightarrow\; v_y = ${vyNow.toFixed(2)}\text{ m/s}`,
+          substituted: `v(${t.toFixed(2)}s) = ${v0.toFixed(1)} − (${g.toFixed(1)})(${t.toFixed(2)})`,
+          substitutedLatex: String.raw`v(${t.toFixed(2)}) = ${v0.toFixed(1)} - (${g.toFixed(1)})(${t.toFixed(2)})`,
+          result: `= ${vyNow.toFixed(2)} m/s`,
           guide: null
         };
       }
@@ -89,8 +92,9 @@ export const LESSON_EQUATIONS = {
         const yt = Math.max(0, y0 + vy0 * t + 0.5 * ay * t * t);
 
         return {
-          substituted: `At t=${t.toFixed(2)}s: x=${xt.toFixed(2)} m, y=${yt.toFixed(2)} m | Projected end: (${last.x.toFixed(2)} m, ${last.y.toFixed(2)} m)`,
-          substitutedLatex: String.raw`t = ${t.toFixed(2)}\text{ s}:\;\; (x, y) = (${xt.toFixed(2)},\; ${yt.toFixed(2)})\text{ m} \quad\Big|\quad \text{End: } (${last.x.toFixed(2)},\; ${last.y.toFixed(2)})\text{ m}`,
+          substituted: `At t = ${t.toFixed(2)} s: (x, y) = (${xt.toFixed(2)}, ${yt.toFixed(2)}) m`,
+          substitutedLatex: String.raw`t = ${t.toFixed(2)}\text{ s}:\;\; (x, y) = (${xt.toFixed(2)},\; ${yt.toFixed(2)})\text{ m}`,
+          result: `End (${last.x.toFixed(2)}, ${last.y.toFixed(2)}) m`,
           guide: { type: "trajectory", points, label: `Formula end (${last.x.toFixed(1)}, ${last.y.toFixed(1)}m)` }
         };
       }
@@ -105,8 +109,9 @@ export const LESSON_EQUATIONS = {
         const vy = obj ? obj.vy : Number(params.initVelY ?? 0);
         const speed = Math.hypot(vx, vy);
         return {
-          substituted: `|v| = √((${vx.toFixed(2)})² + (${vy.toFixed(2)})²) = ${speed.toFixed(2)} m/s`,
-          substitutedLatex: String.raw`|\vec{v}| = \sqrt{(${vx.toFixed(2)})^2 + (${vy.toFixed(2)})^2} = ${speed.toFixed(2)}\text{ m/s}`,
+          substituted: `|v| = √((${vx.toFixed(2)})² + (${vy.toFixed(2)})²)`,
+          substitutedLatex: String.raw`|\vec{v}| = \sqrt{(${vx.toFixed(2)})^2 + (${vy.toFixed(2)})^2}`,
+          result: `= ${speed.toFixed(2)} m/s`,
           guide: null
         };
       }
@@ -135,8 +140,9 @@ export const LESSON_EQUATIONS = {
         const points = sampleTrajectory(x0, y0, vx0, vy0, ax, ay, 3.0);
 
         return {
-          substituted: `aₓ = (${F.toFixed(1)} cos ${deg}°)/${m.toFixed(1)} = ${ax.toFixed(2)} m/s², aᵧ = ${ay.toFixed(2)} m/s²`,
-          substitutedLatex: String.raw`a_x = \frac{${F.toFixed(1)}\cos(${deg}^\circ)}{${m.toFixed(1)}} = ${ax.toFixed(2)}\text{ m/s}^2,\quad a_y = ${ay.toFixed(2)}\text{ m/s}^2`,
+          substituted: `aₓ = (${F.toFixed(1)} cos ${deg}°)/${m.toFixed(1)}, aᵧ = (${F.toFixed(1)} sin ${deg}°)/${m.toFixed(1)} − ${g.toFixed(1)}`,
+          substitutedLatex: String.raw`a_x = \frac{${F.toFixed(1)}\cos(${deg}^\circ)}{${m.toFixed(1)}},\quad a_y = \frac{${F.toFixed(1)}\sin(${deg}^\circ)}{${m.toFixed(1)}} - ${g.toFixed(1)}`,
+          result: `(${ax.toFixed(2)}, ${ay.toFixed(2)}) m/s²`,
           guide: { type: "trajectory", points, label: `F = ma path` }
         };
       }
@@ -156,8 +162,9 @@ export const LESSON_EQUATIONS = {
         const fy = F * Math.sin(rad) - m * g;
         const fNet = Math.hypot(fx, fy);
         return {
-          substituted: `Fₓ = ${fx.toFixed(2)} N, Fᵧ = ${fy.toFixed(2)} N → |F_net| = ${fNet.toFixed(2)} N`,
-          substitutedLatex: String.raw`F_x = ${fx.toFixed(2)}\text{ N},\;\; F_y = ${fy.toFixed(2)}\text{ N} \;\rightarrow\; |\vec{F}_{\text{net}}| = ${fNet.toFixed(2)}\text{ N}`,
+          substituted: `Fₓ = ${fx.toFixed(2)} N, Fᵧ = ${fy.toFixed(2)} N`,
+          substitutedLatex: String.raw`F_x = ${fx.toFixed(2)}\text{ N},\quad F_y = ${fy.toFixed(2)}\text{ N}`,
+          result: `= ${fNet.toFixed(2)} N`,
           guide: null
         };
       }
@@ -178,8 +185,9 @@ export const LESSON_EQUATIONS = {
         const dist = (vx0 * vx0) / (2 * mu * g);
         const xStop = x0 + Math.sign(vx0 || 1) * dist;
         return {
-          substituted: `x_stop = ${x0.toFixed(1)} + (${vx0.toFixed(1)})² / (2 × ${mu.toFixed(2)} × ${g.toFixed(1)}) = ${xStop.toFixed(2)} m`,
-          substitutedLatex: String.raw`x_{\text{stop}} = ${x0.toFixed(1)} + \frac{(${vx0.toFixed(1)})^2}{2(${mu.toFixed(2)})(${g.toFixed(1)})} = ${xStop.toFixed(2)}\text{ m}`,
+          substituted: `x_stop = ${x0.toFixed(1)} + (${vx0.toFixed(1)})² / (2 × ${mu.toFixed(2)} × ${g.toFixed(1)})`,
+          substitutedLatex: String.raw`x_{\text{stop}} = ${x0.toFixed(1)} + \frac{(${vx0.toFixed(1)})^2}{2(${mu.toFixed(2)})(${g.toFixed(1)})}`,
+          result: `= ${xStop.toFixed(2)} m`,
           guide: { type: "stopLine", x: xStop, label: `Formula stop: ${xStop.toFixed(2)} m` }
         };
       }
@@ -196,8 +204,9 @@ export const LESSON_EQUATIONS = {
         const fk = mu * m * g;
         const decel = mu * g;
         return {
-          substituted: `fₖ = ${mu.toFixed(2)} × ${m.toFixed(1)} × ${g.toFixed(1)} = ${fk.toFixed(2)} N (a = −${decel.toFixed(2)} m/s²)`,
-          substitutedLatex: String.raw`f_k = (${mu.toFixed(2)})(${m.toFixed(1)})(${g.toFixed(1)}) = ${fk.toFixed(2)}\text{ N} \quad (a = -${decel.toFixed(2)}\text{ m/s}^2)`,
+          substituted: `fₖ = ${mu.toFixed(2)} × ${m.toFixed(1)} × ${g.toFixed(1)} (a = −${decel.toFixed(2)} m/s²)`,
+          substitutedLatex: String.raw`f_k = (${mu.toFixed(2)})(${m.toFixed(1)})(${g.toFixed(1)}) \quad (a = -${decel.toFixed(2)}\text{ m/s}^2)`,
+          result: `= ${fk.toFixed(2)} N`,
           guide: null
         };
       }
@@ -218,8 +227,9 @@ export const LESSON_EQUATIONS = {
         const pe = m * g * h;
         const ke = 0.5 * m * v * v;
         return {
-          substituted: `PE = ${pe.toFixed(1)} J, KE = ${ke.toFixed(1)} J → E = ${(pe + ke).toFixed(1)} J`,
-          substitutedLatex: String.raw`PE = ${m.toFixed(1)}(${g.toFixed(1)})(${h.toFixed(2)}) = ${pe.toFixed(1)}\text{ J},\;\; KE = \frac{1}{2}(${m.toFixed(1)})(${v.toFixed(2)})^2 = ${ke.toFixed(1)}\text{ J} \;\rightarrow\; E = ${(pe + ke).toFixed(1)}\text{ J}`,
+          substituted: `PE = ${pe.toFixed(1)} J, KE = ${ke.toFixed(1)} J`,
+          substitutedLatex: String.raw`PE = ${m.toFixed(1)}(${g.toFixed(1)})(${h.toFixed(2)}) = ${pe.toFixed(1)}\text{ J},\;\; KE = \frac{1}{2}(${m.toFixed(1)})(${v.toFixed(2)})^2 = ${ke.toFixed(1)}\text{ J}`,
+          result: `E = ${(pe + ke).toFixed(1)} J`,
           guide: { type: "heightLine", y: Number(params.initHeight ?? 10), x: Number(params.initX ?? 5), label: `Initial h₀ = ${Number(params.initHeight ?? 10).toFixed(2)} m` }
         };
       }
@@ -238,8 +248,9 @@ export const LESSON_EQUATIONS = {
         const e0 = m * g * h0;
         const e1 = e * e * e0;
         return {
-          substituted: `h₁ = (${e.toFixed(2)})² × ${h0.toFixed(2)} = ${h1.toFixed(2)} m | E₁ = ${e1.toFixed(1)} J (of ${e0.toFixed(1)} J)`,
-          substitutedLatex: String.raw`h_1 = (${e.toFixed(2)})^2(${h0.toFixed(2)}) = ${h1.toFixed(2)}\text{ m} \quad\Big|\quad E_1 = ${e1.toFixed(1)}\text{ J of } ${e0.toFixed(1)}\text{ J}`,
+          substituted: `h₁ = (${e.toFixed(2)})² × ${h0.toFixed(2)}, E₁ = (${e.toFixed(2)})² × ${e0.toFixed(1)} J`,
+          substitutedLatex: String.raw`h_1 = (${e.toFixed(2)})^2(${h0.toFixed(2)}),\quad E_1 = (${e.toFixed(2)})^2(${e0.toFixed(1)}\text{ J})`,
+          result: `${h1.toFixed(2)} m · ${e1.toFixed(1)} J`,
           guide: { type: "heightLine", y: h1, x: Number(params.initX ?? 5), label: `Formula h₁ = ${h1.toFixed(2)} m` }
         };
       }

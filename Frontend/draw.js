@@ -12,7 +12,7 @@ export function worldToCanvas(xMeters, yMeters, cssHeight, ppm = PIXELS_PER_METE
 
 export function canvasToWorld(cx, cy, cssHeight, ppm = PIXELS_PER_METER, panX = 0, panY = 0) {
   return {
-    x: Math.max(0, panX + (cx - ORIGIN_X) / ppm),
+    x: panX + (cx - ORIGIN_X) / ppm,
     y: Math.max(0, panY + (cssHeight - GROUND_OFFSET_Y - cy) / ppm)
   };
 }

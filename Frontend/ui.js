@@ -662,6 +662,25 @@ export function renderEquationsPanel(lesson, activeEqId, onSelectEquation) {
   });
 }
 
+function ensureReadoutLayout(readoutEl) {
+  let metaEl = readoutEl.querySelector(".eq-readout-meta");
+  let exprEl = readoutEl.querySelector(".eq-readout-expr");
+  let resultEl = readoutEl.querySelector(".eq-readout-result");
+  if (!metaEl || !exprEl || !resultEl) {
+    readoutEl.innerHTML = `
+      <span class="eq-readout-meta"></span>
+      <div class="eq-readout-body">
+        <div class="eq-readout-expr"></div>
+        <div class="eq-readout-result"></div>
+      </div>
+    `;
+    metaEl = readoutEl.querySelector(".eq-readout-meta");
+    exprEl = readoutEl.querySelector(".eq-readout-expr");
+    resultEl = readoutEl.querySelector(".eq-readout-result");
+  }
+  return { metaEl, exprEl, resultEl };
+}
+
 export function updateEquationPanel(lesson, activeEqId, params, obj, simTime, showGuide, { isChallenge = false, isFinished = false } = {}) {
   const readoutEl = document.getElementById("equationReadout");
   const toggleEl = document.getElementById("showFormulaGuideToggle");
@@ -687,17 +706,31 @@ export function updateEquationPanel(lesson, activeEqId, params, obj, simTime, sh
     const symKey = `challenge-sym:${active.id}`;
     if (readoutEl && symKey !== lastRenderedLatex) {
       lastRenderedLatex = symKey;
-      const symLatex = active.latex ? String.raw`\text{Reference: }\; ${active.latex}` : active.symbolic;
-      renderMath(readoutEl, symLatex, `Reference: ${active.symbolic}`);
+      readoutEl.classList.add("is-reference");
+      const { metaEl, exprEl, resultEl } = ensureReadoutLayout(readoutEl);
+      metaEl.textContent = "Reference Formula (Result Hidden During Challenge)";
+      renderMath(exprEl, active.latex, active.symbolic);
+      resultEl.textContent = "";
+      resultEl.classList.add("hidden");
     }
     return null;
   }
 
   const res = active.evaluate(params, obj, simTime);
-  const key = res.substitutedLatex || res.substituted;
+  const key = `${res.substitutedLatex || res.substituted}|${res.result || ""}`;
   if (readoutEl && key !== lastRenderedLatex) {
     lastRenderedLatex = key;
-    renderMath(readoutEl, res.substitutedLatex, res.substituted);
+    readoutEl.classList.remove("is-reference");
+    const { metaEl, exprEl, resultEl } = ensureReadoutLayout(readoutEl);
+    metaEl.textContent = `Live Computation: ${active.name}`;
+    renderMath(exprEl, res.substitutedLatex, res.substituted);
+    if (res.result) {
+      resultEl.textContent = res.result;
+      resultEl.classList.remove("hidden");
+    } else {
+      resultEl.textContent = "";
+      resultEl.classList.add("hidden");
+    }
   }
   return !isChallenge && showGuide ? res.guide : null;
 }

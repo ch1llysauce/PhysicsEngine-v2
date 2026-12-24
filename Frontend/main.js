@@ -7,6 +7,8 @@ import {
   evaluatePrediction
 } from "./physics.js";
 import {
+  ORIGIN_X,
+  GROUND_OFFSET_Y,
   worldToCanvas,
   canvasToWorld,
   beginWorldClip,
@@ -68,6 +70,7 @@ let isStarted = false;
 let isPaused = false;
 let isFinished = false;
 let isReplaying = false;
+let isExportingWebm = false;
 let replayIndex = 0;
 let replaySpeed = 1;
 let replayElapsedMs = 0;
@@ -557,14 +560,28 @@ function evaluateChallenge(challenge, obj, lesson) {
       ? "Stopped early! Lower Friction (μ) or increase Slide Speed Vx"
       : "Slid too far! Increase Friction (μ) or lower Slide Speed Vx";
   } else if (lesson === "forces") {
+    const pathPts = recordedFrames
+      .map((f) => f.objects?.[0])
+      .filter(Boolean)
+      .map((o) => ({ x: o.x, y: Math.max(0, o.y - o.radius) }));
+
+    if (pathPts.length < 2) {
+      for (const pt of obj.trail ?? []) {
+        pathPts.push({ x: pt.x, y: Math.max(0, pt.y - obj.radius) });
+      }
+    }
+    pathPts.push({ x: checkX, y: checkY });
+
     let bestDist = Math.hypot(checkX - challenge.targetX, checkY - challenge.targetY);
-    for (const pt of obj.trail ?? []) {
-      const py = Math.max(0, pt.y - obj.radius);
-      const d = Math.hypot(pt.x - challenge.targetX, py - challenge.targetY);
+    for (let i = 0; i < pathPts.length; i++) {
+      const a = pathPts[i];
+      const b = pathPts[i + 1] ?? a;
+      const closest = closestPointOnSegment(a.x, a.y, b.x, b.y, challenge.targetX, challenge.targetY);
+      const d = Math.hypot(closest.x - challenge.targetX, closest.y - challenge.targetY);
       if (d < bestDist) {
         bestDist = d;
-        checkX = pt.x;
-        checkY = py;
+        checkX = closest.x;
+        checkY = closest.y;
       }
     }
     shortVal = `(${checkX.toFixed(1)}, ${checkY.toFixed(1)}m)`;
@@ -575,6 +592,15 @@ function evaluateChallenge(challenge, obj, lesson) {
   const dist = Math.hypot(checkX - challenge.targetX, checkY - challenge.targetY);
   const passed = dist <= challenge.toleranceM / 2;
   return { passed, actualX: checkX, actualY: checkY, detailText, hintText, shortVal };
+}
+
+function closestPointOnSegment(ax, ay, bx, by, px, py) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-12) return { x: ax, y: ay };
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  return { x: ax + t * dx, y: ay + t * dy };
 }
 
 function startReplay() {
@@ -682,6 +708,7 @@ function handleCanvasPointerUp(e) {
   const rect = canvas.getBoundingClientRect();
   const cx = e.clientX - rect.left;
   const cy = e.clientY - rect.top;
+  if (cx < ORIGIN_X || cy > cssHeight - GROUND_OFFSET_Y) return;
   const ppm = getPpm();
   const world = canvasToWorld(cx, cy, cssHeight, ppm, panX, panY);
 
@@ -888,43 +915,106 @@ function downloadJson() {
 
 function downloadCsv() {
   if (recordedFrames.length === 0) return;
-  const header = "time_s,x_m,height_m,vx_ms,vy_ms,speed_ms,pe_j,ke_j,total_e_j,energy_lost_j";
-  const rows = recordedFrames.map((f) => {
-    const t = computeTelemetry(f.objects[0]);
-    return [
-      (f.time / 1000).toFixed(3),
-      t.x.toFixed(4),
-      t.height.toFixed(4),
-      t.vx.toFixed(4),
-      t.vy.toFixed(4),
-      t.speed.toFixed(4),
-      t.pe.toFixed(4),
-      t.ke.toFixed(4),
-      t.totalE.toFixed(4),
-      t.energyLost.toFixed(4)
-    ].join(",");
-  });
+  const isMultiBall = recordedFrames.some((f) => (f.objects?.length ?? 0) > 1);
+  const header = isMultiBall
+    ? "time_s,ball_num,x_m,height_m,vx_ms,vy_ms,speed_ms,pe_j,ke_j,total_e_j,energy_lost_j"
+    : "time_s,x_m,height_m,vx_ms,vy_ms,speed_ms,pe_j,ke_j,total_e_j,energy_lost_j";
+  const rows = [];
+  for (const f of recordedFrames) {
+    const timeStr = (f.time / 1000).toFixed(3);
+    const list = isMultiBall ? (f.objects ?? []) : [f.objects?.[0]];
+    list.forEach((obj, idx) => {
+      if (!obj) return;
+      const t = computeTelemetry(obj);
+      const cols = [
+        timeStr,
+        ...(isMultiBall ? [String(obj.ballNum ?? idx + 1)] : []),
+        t.x.toFixed(4),
+        t.height.toFixed(4),
+        t.vx.toFixed(4),
+        t.vy.toFixed(4),
+        t.speed.toFixed(4),
+        t.pe.toFixed(4),
+        t.ke.toFixed(4),
+        t.totalE.toFixed(4),
+        t.energyLost.toFixed(4)
+      ];
+      rows.push(cols.join(","));
+    });
+  }
   triggerDownload(new Blob([[header, ...rows].join("\n")], { type: "text/csv" }), `${currentLesson || "sim"}-telemetry.csv`);
 }
 
 function downloadWebm() {
-  if (recordedFrames.length === 0 || !canvas.captureStream) return;
-  const stream = canvas.captureStream(60);
-  const recorder = new MediaRecorder(stream, { mimeType: "video/webm" });
+  if (recordedFrames.length === 0 || isExportingWebm) return;
+  if (!canvas.captureStream || typeof MediaRecorder === "undefined") {
+    alert("WebM video export is not supported in this browser. Try JSON or CSV export instead.");
+    return;
+  }
+
+  const mimeCandidates = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
+  const supportedMime =
+    typeof MediaRecorder.isTypeSupported === "function"
+      ? mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m))
+      : "video/webm";
+
+  if (!supportedMime) {
+    alert("WebM video export is not supported in this browser. Try JSON or CSV export instead.");
+    return;
+  }
+
+  const webmBtn = document.getElementById("exportWebmBtn");
+  const prevLabel = webmBtn?.textContent ?? "Video (.webm)";
+  const prevObjects = cloneObjectsForSnapshot(objects);
+  const prevReplaying = isReplaying;
+  const prevPaused = isPaused;
+
+  isExportingWebm = true;
+  isReplaying = false;
+  isPaused = true;
+  if (webmBtn) {
+    webmBtn.disabled = true;
+    webmBtn.textContent = "Exporting...";
+  }
+
+  const finishExport = (shouldDownload, chunks) => {
+    isExportingWebm = false;
+    isReplaying = prevReplaying;
+    isPaused = prevPaused;
+    objects = prevObjects;
+    renderScene();
+    if (webmBtn) {
+      webmBtn.disabled = false;
+      webmBtn.textContent = prevLabel;
+    }
+    if (shouldDownload && chunks.length > 0) {
+      triggerDownload(new Blob(chunks, { type: "video/webm" }), `${currentLesson || "sim"}-replay.webm`);
+    }
+  };
+
+  let recorder;
   const chunks = [];
+  try {
+    const stream = canvas.captureStream(60);
+    recorder = new MediaRecorder(stream, { mimeType: supportedMime });
+  } catch {
+    finishExport(false, chunks);
+    alert("Could not start WebM video recording in this browser. Try JSON or CSV export instead.");
+    return;
+  }
 
   recorder.ondataavailable = (e) => {
     if (e.data.size > 0) chunks.push(e.data);
   };
-  recorder.onstop = () => {
-    triggerDownload(new Blob(chunks, { type: "video/webm" }), `${currentLesson || "sim"}-replay.webm`);
-  };
+  recorder.onerror = () => finishExport(false, chunks);
+  recorder.onstop = () => finishExport(true, chunks);
 
   let idx = 0;
   let startTs = null;
   recorder.start();
 
   const renderExportFrame = (ts) => {
+    if (!isExportingWebm) return;
     if (!startTs) startTs = ts;
     const elapsed = (ts - startTs) * replaySpeed;
     while (idx < recordedFrames.length - 1 && recordedFrames[idx + 1].time <= elapsed) {
@@ -935,7 +1025,9 @@ function downloadWebm() {
     if (idx < recordedFrames.length - 1) {
       requestAnimationFrame(renderExportFrame);
     } else {
-      setTimeout(() => recorder.stop(), 120);
+      setTimeout(() => {
+        if (recorder.state !== "inactive") recorder.stop();
+      }, 120);
     }
   };
   requestAnimationFrame(renderExportFrame);
