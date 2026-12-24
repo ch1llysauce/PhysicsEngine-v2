@@ -39,6 +39,7 @@ import {
   updateMultiBallStats,
   updateTelemetryReadout,
   updatePredictionCard,
+  syncAuthUI,
   syncMlStatusUI,
   renderSavedScenesDropdown,
   syncActionButtons,
@@ -57,6 +58,7 @@ import {
   copyTextToClipboard
 } from "./export.js";
 import {
+  getApiBaseUrl,
   checkBackendHealth,
   requestMlPrediction,
   requestMlChallengeSolve,
@@ -64,6 +66,17 @@ import {
   saveSceneToBackend,
   deleteSavedScene
 } from "./api.js";
+import {
+  isSupabaseConfigured,
+  getSignedInUser,
+  onAuthChange,
+  signInWithEmail,
+  signUpWithEmail,
+  signOutUser,
+  fetchCloudScenes,
+  saveCloudScene,
+  deleteCloudScene
+} from "./supabase.js";
 
 const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
@@ -136,6 +149,8 @@ let mlEvaluation = null;
 let mlRequestSeq = 0;
 let mlDebounceTimer = null;
 let savedScenesCache = [];
+let authUser = null;
+let authMode = "signin";
 let activeChallenge = null;
 let challengeResult = null;
 let challengeModelSolution = null;
@@ -1421,6 +1436,8 @@ function updateUIState() {
     duelLosses
   });
 
+  syncAuthUI(authUser, isSupabaseConfigured());
+
   syncMlStatusUI({
     online: mlOnline,
     modelLoaded: mlModelLoaded,
@@ -1429,7 +1446,10 @@ function updateUIState() {
     isRunning: isStarted || isReplaying,
     hasSelectedSavedScene: activeDemoId.startsWith("scene:"),
     isChecking: mlChecking,
-    statusError: mlStatusError
+    statusError: mlStatusError,
+    supabaseConfigured: isSupabaseConfigured(),
+    authUser,
+    isLocalBackend: isLocalBackendApi()
   });
 
   const activeBall = getSelectedBall();
@@ -2172,6 +2192,30 @@ function scheduleMlPrediction(immediate = false) {
   else mlDebounceTimer = setTimeout(runFetch, 180);
 }
 
+function isLocalBackendApi() {
+  return /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(getApiBaseUrl());
+}
+
+async function refreshSavedScenes() {
+  if (authUser) {
+    const cloud = await fetchCloudScenes();
+    if (cloud.ok) {
+      savedScenesCache = cloud.scenes;
+      renderSavedScenesDropdown(savedScenesCache, "Saved Scenes (Cloud)");
+      return;
+    }
+  } else if (mlOnline && isLocalBackendApi()) {
+    const sc = await fetchSavedScenes();
+    if (sc.ok) {
+      savedScenesCache = sc.scenes;
+      renderSavedScenesDropdown(savedScenesCache, "Saved Scenes (Local)");
+      return;
+    }
+  }
+  savedScenesCache = [];
+  renderSavedScenesDropdown([]);
+}
+
 async function refreshBackendStatus(autoEnable = false) {
   mlChecking = true;
   mlStatusError = "";
@@ -2185,69 +2229,74 @@ async function refreshBackendStatus(autoEnable = false) {
     mlCompare = false;
     mlPrediction = null;
     mlEvaluation = null;
-    savedScenesCache = [];
-    renderSavedScenesDropdown([]);
-  } else {
-    if (autoEnable) mlCompare = true;
-    const sc = await fetchSavedScenes();
-    if (sc.ok) {
-      savedScenesCache = sc.scenes;
-      renderSavedScenesDropdown(savedScenesCache);
-    }
-    if (mlCompare) scheduleMlPrediction(true);
+  } else if (autoEnable) {
+    mlCompare = true;
+  }
+  await refreshSavedScenes();
+  if (mlOnline && mlModelLoaded && mlCompare) {
+    scheduleMlPrediction(true);
   }
   updateUIState();
   renderScene();
 }
 
 async function handleSaveScene() {
-  if (!mlOnline || !currentLesson || objects.length === 0) return;
+  if (!currentLesson || objects.length === 0) return;
+
+  const canSaveLocal = mlOnline && isLocalBackendApi();
+  if (!authUser && !canSaveLocal) {
+    if (isSupabaseConfigured()) {
+      openAuthModal("signin", "Sign in to save this experiment to your cloud library.");
+    }
+    return;
+  }
+
   const defaultName = `${LESSON_CONFIG[currentLesson]?.title ?? currentLesson} (${envState.planet})`;
   const name = window.prompt("Save scene name:", defaultName);
   if (!name || !name.trim()) return;
 
-  const res = await saveSceneToBackend(name.trim(), getCurrentExperimentSnapshot());
+  const snapshot = getCurrentExperimentSnapshot();
+  const res = authUser
+    ? await saveCloudScene(name.trim(), snapshot)
+    : await saveSceneToBackend(name.trim(), snapshot);
+
   if (!res.ok) {
     if (res.offline) {
       mlOnline = false;
       updateUIState();
     }
-    alert(`Could not save scene: ${res.error || "Backend offline"}`);
+    alert(`Could not save scene: ${res.error || "Service unavailable"}`);
     return;
   }
-  const sc = await fetchSavedScenes();
-  if (sc.ok) {
-    savedScenesCache = sc.scenes;
-    renderSavedScenesDropdown(savedScenesCache);
-    if (res.scene?.id) {
-      setActiveDemo(`scene:${res.scene.id}`);
-    }
-    updateUIState();
+
+  await refreshSavedScenes();
+  if (res.scene?.id) {
+    setActiveDemo(`scene:${res.scene.id}`);
   }
+  updateUIState();
 }
 
 async function handleDeleteScene() {
-  if (!mlOnline || !activeDemoId.startsWith("scene:")) return;
+  if (!activeDemoId.startsWith("scene:")) return;
+  const canDeleteLocal = mlOnline && isLocalBackendApi();
+  if (!authUser && !canDeleteLocal) return;
+
   const sceneId = activeDemoId.slice(6);
   const found = savedScenesCache.find((s) => s.id === sceneId);
   const label = found?.name ?? sceneId;
   if (!window.confirm(`Delete saved scene "${label}"?`)) return;
 
-  const res = await deleteSavedScene(sceneId);
+  const res = authUser ? await deleteCloudScene(sceneId) : await deleteSavedScene(sceneId);
   if (!res.ok) {
     if (res.offline) {
       mlOnline = false;
       updateUIState();
     }
-    alert(`Could not delete scene: ${res.error || "Backend offline"}`);
+    alert(`Could not delete scene: ${res.error || "Service unavailable"}`);
     return;
   }
   setActiveDemo("");
-  const sc = await fetchSavedScenes();
-  if (sc.ok) {
-    savedScenesCache = sc.scenes;
-    renderSavedScenesDropdown(savedScenesCache);
-  }
+  await refreshSavedScenes();
   updateUIState();
 }
 
@@ -2308,6 +2357,98 @@ helpModal?.addEventListener("click", (e) => {
   if (e.target === helpModal) helpModal.close();
 });
 
+const authModal = document.getElementById("authModal");
+const authTabSignIn = document.getElementById("authTabSignIn");
+const authTabSignUp = document.getElementById("authTabSignUp");
+const authPasswordInput = document.getElementById("authPasswordInput");
+const authMessageEl = document.getElementById("authMessage");
+const authSubmitBtn = document.getElementById("authSubmitBtn");
+
+function setAuthMessage(text = "", type = "") {
+  if (!authMessageEl) return;
+  authMessageEl.textContent = text;
+  authMessageEl.classList.toggle("hidden", !text);
+  authMessageEl.classList.toggle("is-error", type === "error");
+  authMessageEl.classList.toggle("is-success", type === "success");
+}
+
+function setAuthMode(mode) {
+  authMode = mode === "signup" ? "signup" : "signin";
+  const isSignUp = authMode === "signup";
+  authTabSignIn?.classList.toggle("active", !isSignUp);
+  authTabSignUp?.classList.toggle("active", isSignUp);
+  authTabSignIn?.setAttribute("aria-selected", String(!isSignUp));
+  authTabSignUp?.setAttribute("aria-selected", String(isSignUp));
+  if (authPasswordInput) {
+    authPasswordInput.autocomplete = isSignUp ? "new-password" : "current-password";
+  }
+  if (authSubmitBtn) {
+    authSubmitBtn.textContent = isSignUp ? "Create Account" : "Sign In";
+  }
+}
+
+function openAuthModal(mode = "signin", infoText = "") {
+  setAuthMode(mode);
+  setAuthMessage(infoText, "");
+  authModal?.showModal();
+  document.getElementById("authEmailInput")?.focus();
+}
+
+authTabSignIn?.addEventListener("click", () => {
+  setAuthMode("signin");
+  setAuthMessage("", "");
+});
+authTabSignUp?.addEventListener("click", () => {
+  setAuthMode("signup");
+  setAuthMessage("", "");
+});
+document.getElementById("closeAuthBtn")?.addEventListener("click", () => authModal?.close());
+authModal?.addEventListener("click", (e) => {
+  if (e.target === authModal) authModal.close();
+});
+
+document.getElementById("authBtn")?.addEventListener("click", async () => {
+  if (authUser) {
+    if (!window.confirm(`Sign out of ${authUser.email || "your account"}?`)) return;
+    await signOutUser();
+    authUser = null;
+    if (activeDemoId.startsWith("scene:")) setActiveDemo("");
+    await refreshSavedScenes();
+    updateUIState();
+    return;
+  }
+  openAuthModal("signin");
+});
+
+document.getElementById("authForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const email = (document.getElementById("authEmailInput")?.value || "").trim();
+  const password = authPasswordInput?.value || "";
+  if (!email || !password) return;
+
+  if (authSubmitBtn) authSubmitBtn.disabled = true;
+  setAuthMessage("", "");
+  const res = authMode === "signup"
+    ? await signUpWithEmail(email, password)
+    : await signInWithEmail(email, password);
+  if (authSubmitBtn) authSubmitBtn.disabled = false;
+
+  if (!res.ok) {
+    setAuthMessage(res.error || "Authentication failed.", "error");
+    return;
+  }
+
+  if (res.needsConfirm) {
+    setAuthMessage("Account created! Check your email inbox to confirm, then sign in.", "success");
+    return;
+  }
+
+  authUser = res.user;
+  authModal?.close();
+  await refreshSavedScenes();
+  updateUIState();
+});
+
 const MOON_PATH = '<path d="M13.5 10.2A5.5 5.5 0 0 1 5.8 2.5a5.5 5.5 0 1 0 7.7 7.7z"/>';
 const SUN_PATH = '<circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/>';
 
@@ -2338,7 +2479,7 @@ document.getElementById("themeBtn")?.addEventListener("click", () => {
 });
 
 window.addEventListener("keydown", (e) => {
-  if (helpModal?.open) return;
+  if (helpModal?.open || authModal?.open) return;
   const tag = document.activeElement?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
@@ -2384,6 +2525,21 @@ const sharedExperiment = readExperimentFromSearch();
 if (!sharedExperiment || !loadExperimentState(sharedExperiment)) {
   const savedLesson = localStorage.getItem("currentLesson");
   switchLesson(LESSON_CONFIG[savedLesson] ? savedLesson : "freefall");
+}
+if (isSupabaseConfigured()) {
+  onAuthChange(async (user) => {
+    authUser = user;
+    if (!user && activeDemoId.startsWith("scene:")) {
+      setActiveDemo("");
+    }
+    await refreshSavedScenes();
+    updateUIState();
+  });
+  getSignedInUser().then(async (user) => {
+    authUser = user;
+    await refreshSavedScenes();
+    updateUIState();
+  });
 }
 refreshBackendStatus(false);
 requestAnimationFrame(tick);

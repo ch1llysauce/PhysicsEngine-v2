@@ -1,0 +1,19 @@
+name: Keep Supabase Alive
+
+on:
+  schedule:
+    # Twice a week (Monday & Thursday at 12:00 UTC) to prevent 7-day free-tier pause
+    - cron: '0 12 * * 1,4'
+  workflow_dispatch:
+
+jobs:
+  ping-supabase:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase Auth Health
+        run: |
+          status=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "apikey: sb_publishable_SFPNrRVC5WLB9QY9dU7j0A_RkvGiLrg" \
+            "https://gicbcphyquouegdvvnzj.supabase.co/auth/v1/health")
+          echo "Supabase health status: $status"
+          test "$status" = "200"

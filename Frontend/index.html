@@ -65,6 +65,9 @@
         <svg id="themeIcon" class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 10.2A5.5 5.5 0 0 1 5.8 2.5a5.5 5.5 0 1 0 7.7 7.7z"/></svg>
         <span id="themeBtnLabel">Dark</span>
       </button>
+      <button id="authBtn" type="button" class="btn btn-sm btn-ghost hidden" title="Sign in to save experiments to cloud">
+        <span id="authBtnLabel">Sign In</span>
+      </button>
       <button id="helpBtn" type="button" class="btn btn-sm btn-ghost" aria-haspopup="dialog" aria-controls="helpModal">
         <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M6.2 6.3a1.8 1.8 0 0 1 3.4.6c0 1.2-1.6 1.5-1.6 2.5"/><circle cx="8" cy="11.8" r="0.6" fill="currentColor" stroke="none"/></svg>
         <span>Guide</span>
@@ -231,6 +234,32 @@
       <li><strong>Zoom &amp; Pan:</strong> Scroll directly on the canvas (or use <strong>+ / -</strong>) to zoom toward your cursor, drag on the canvas to pan, and click <strong>Auto Fit</strong> to frame all objects.</li>
       <li><strong>Shortcuts:</strong> Press <strong>Space</strong> to Play/Pause, <strong>R</strong> to Reset/Try Again, <strong>F</strong> to toggle Auto Fit, and <strong>Ctrl + Z</strong> to Undo.</li>
     </ul>
+  </dialog>
+
+  <dialog id="authModal" class="help-modal auth-modal" tabindex="-1" aria-labelledby="authModalTitle">
+    <div class="help-modal-header">
+      <h2 id="authModalTitle">Cloud Account</h2>
+      <button id="closeAuthBtn" type="button" class="btn btn-sm btn-ghost" aria-label="Close sign in dialog">Close</button>
+    </div>
+    <p class="auth-subtitle">Sign in to save and sync your physics experiments across devices. Simulator and ML predictions always stay open for guests.</p>
+    <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
+      <button id="authTabSignIn" type="button" class="auth-tab active" role="tab" aria-selected="true">Sign In</button>
+      <button id="authTabSignUp" type="button" class="auth-tab" role="tab" aria-selected="false">Create Account</button>
+    </div>
+    <form id="authForm" class="auth-form">
+      <label class="auth-field">
+        <span>Email</span>
+        <input id="authEmailInput" type="email" autocomplete="email" required placeholder="you@example.com" />
+      </label>
+      <label class="auth-field">
+        <span>Password</span>
+        <input id="authPasswordInput" type="password" autocomplete="current-password" minlength="6" required placeholder="At least 6 characters" />
+      </label>
+      <div id="authMessage" class="auth-message hidden" role="status"></div>
+      <div class="auth-actions">
+        <button id="authSubmitBtn" type="submit" class="btn btn-primary">Sign In</button>
+      </div>
+    </form>
   </dialog>
 
   <script type="module" src="main.js"></script>

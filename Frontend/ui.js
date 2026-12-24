@@ -831,6 +831,22 @@ export function updateTelemetryReadout(obj, timeSec) {
   set("telEnergy", `${tel.pe.toFixed(1)} / ${tel.ke.toFixed(1)} J`);
 }
 
+export function syncAuthUI(user, configured) {
+  const btn = document.getElementById("authBtn");
+  const label = document.getElementById("authBtnLabel");
+  if (!btn) return;
+  btn.classList.toggle("hidden", !configured);
+  if (user) {
+    btn.dataset.signedIn = "1";
+    btn.title = `Signed in as ${user.email || "user"} (click to sign out)`;
+    if (label) label.textContent = "Sign Out";
+  } else {
+    btn.dataset.signedIn = "0";
+    btn.title = "Sign in to save experiments to cloud";
+    if (label) label.textContent = "Sign In";
+  }
+}
+
 export function syncMlStatusUI({
   online,
   modelLoaded,
@@ -839,7 +855,10 @@ export function syncMlStatusUI({
   isRunning,
   hasSelectedSavedScene = false,
   isChecking = false,
-  statusError = ""
+  statusError = "",
+  supabaseConfigured = false,
+  authUser = null,
+  isLocalBackend = false
 }) {
   const chip = document.getElementById("mlStatusChip");
   const textEl = document.getElementById("mlStatusText");
@@ -871,17 +890,27 @@ export function syncMlStatusUI({
     toggle.checked = ready && Boolean(mlCompare);
     toggle.disabled = !ready || hasChallenge || isRunning;
   }
+  const canUseLocalScenes = Boolean(online && isLocalBackend);
+  const canSave = Boolean(authUser || supabaseConfigured || canUseLocalScenes);
   if (saveBtn) {
-    saveBtn.classList.toggle("hidden", !online);
+    saveBtn.classList.toggle("hidden", !canSave);
+    if (authUser) {
+      saveBtn.title = "Save experiment to your cloud library";
+    } else if (canUseLocalScenes) {
+      saveBtn.title = "Save current experiment to local backend";
+    } else if (supabaseConfigured) {
+      saveBtn.title = "Sign in to save experiments to cloud";
+    }
   }
   if (deleteBtn) {
-    deleteBtn.classList.toggle("hidden", !online || !hasSelectedSavedScene);
+    deleteBtn.classList.toggle("hidden", !hasSelectedSavedScene || (!authUser && !canUseLocalScenes));
   }
 }
 
-export function renderSavedScenesDropdown(scenes) {
+export function renderSavedScenesDropdown(scenes, groupLabel = "Saved Scenes") {
   const group = document.getElementById("savedScenesGroup");
   if (!group) return;
+  group.label = groupLabel;
   if (!scenes || scenes.length === 0) {
     group.classList.add("hidden");
     group.innerHTML = "";
