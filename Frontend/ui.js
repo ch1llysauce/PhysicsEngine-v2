@@ -831,7 +831,121 @@ export function updateTelemetryReadout(obj, timeSec) {
   set("telEnergy", `${tel.pe.toFixed(1)} / ${tel.ke.toFixed(1)} J`);
 }
 
-export function updatePredictionCard({ predictMode, prediction, evaluation, challenge, challengeResult, isFinished, isStarted, solvedCount = 0 }) {
+export function syncMlStatusUI({ online, modelLoaded, mlCompare, hasChallenge, isRunning }) {
+  const chip = document.getElementById("mlStatusChip");
+  const textEl = document.getElementById("mlStatusText");
+  const toggle = document.getElementById("mlCompareToggle");
+  const wrap = document.getElementById("mlCompareWrap");
+  const saveBtn = document.getElementById("saveSceneBtn");
+
+  const ready = Boolean(online && modelLoaded);
+  if (chip) {
+    // Only show status chip when offline so the bar stays clean when connected
+    chip.classList.toggle("hidden", ready);
+    chip.classList.toggle("online", ready);
+    chip.classList.toggle("offline", !ready);
+    chip.title = "Start Backend/app.py and click to reconnect";
+  }
+  if (textEl) {
+    textEl.textContent = "Model Offline · Retry";
+  }
+  if (wrap) {
+    wrap.classList.toggle("hidden", !ready);
+  }
+  if (toggle) {
+    toggle.checked = ready && Boolean(mlCompare);
+    toggle.disabled = !ready || hasChallenge || isRunning;
+  }
+  if (saveBtn) {
+    saveBtn.classList.toggle("hidden", !online);
+  }
+}
+
+export function renderSavedScenesDropdown(scenes) {
+  const group = document.getElementById("savedScenesGroup");
+  if (!group) return;
+  if (!scenes || scenes.length === 0) {
+    group.classList.add("hidden");
+    group.innerHTML = "";
+    return;
+  }
+  group.classList.remove("hidden");
+  group.innerHTML = scenes
+    .map((s) => `<option value="scene:${s.id}">${s.name} (${LESSON_CONFIG[s.lesson]?.title ?? s.lesson})</option>`)
+    .join("");
+}
+
+function formatFriendlyOodReasons(reasons) {
+  if (!reasons || reasons.length === 0) return "";
+  const niceNames = {
+    initHeight: "Drop Height",
+    initY: "Start Height",
+    initVel: "Initial Vy",
+    initVelX: "Launch Vx",
+    initVelY: "Launch Vy",
+    gravity: "Gravity",
+    accelX: "Accel X",
+    accelY: "Accel Y",
+    restitution: "Restitution",
+    friction: "Friction",
+    mass: "Mass",
+    force: "Applied Force",
+    angle: "Force Angle",
+    airDensity: "Air Density",
+    windX: "Wind Vx"
+  };
+  return reasons
+    .map((r) => {
+      const m = r.match(/^([a-zA-Z]+)=([^\s]+)\s+([^\s]+)\s+outside\s+\[([^,]+),\s*([^\]]+)\]$/);
+      if (!m) return r;
+      const [, key, val, unit, lo, hi] = m;
+      const label = niceNames[key] ?? key;
+      return `${label} ${val} ${unit} (trained on ${lo} to ${hi} ${unit})`;
+    })
+    .join(" · ");
+}
+
+function formatChosenParams(chosenParams) {
+  if (!chosenParams) return "";
+  const nice = {
+    restitution: "Restitution",
+    initVelX: "Launch Vx",
+    friction: "Friction",
+    force: "Force",
+    angle: "Angle"
+  };
+  const units = {
+    restitution: "",
+    initVelX: " m/s",
+    friction: "",
+    force: " N",
+    angle: "°"
+  };
+  return Object.entries(chosenParams)
+    .map(([k, v]) => `${nice[k] ?? k} = ${v}${units[k] ?? ""}`)
+    .join(", ");
+}
+
+export function updatePredictionCard({
+  predictMode,
+  prediction,
+  evaluation,
+  mlCompare = false,
+  mlPrediction = null,
+  mlEvaluation = null,
+  mlOnline = false,
+  challenge,
+  challengeResult,
+  challengeModelSolution = null,
+  challengeModelResult = null,
+  isFinished,
+  isStarted,
+  solvedCount = 0,
+  challengeStreak = 0,
+  bestStreak = 0,
+  duelWins = 0,
+  duelLosses = 0
+}) {
   const cardTitle = document.getElementById("scoreCardTitle");
   const statusEl = document.getElementById("predictionStatus");
   const resultEl = document.getElementById("predictionResult");
@@ -854,7 +968,7 @@ export function updatePredictionCard({ predictMode, prediction, evaluation, chal
   }
 
   if (cardTitle) {
-    cardTitle.textContent = challenge ? `Challenge Progress (Solved: ${solvedCount})` : "Prediction & Score";
+    cardTitle.textContent = challenge ? "Challenge Arena" : "Prediction & Score";
   }
 
   if (clearPinBtn) {
@@ -865,13 +979,17 @@ export function updatePredictionCard({ predictMode, prediction, evaluation, chal
     if (challenge) {
       if (isFinished && challengeResult) {
         statusEl.textContent = challengeResult.detailText;
+      } else if (mlOnline) {
+        statusEl.textContent = "Tune the highlighted control and press Play to duel the Model for the target!";
       } else {
         statusEl.textContent = "Adjust the green-highlighted control above, then press Play to test!";
       }
     } else if (isFinished) {
       statusEl.textContent = "Run finished! Move a slider, drop a new pin, or click Play Again.";
-    } else if (!predictMode) {
+    } else if (!predictMode && !mlCompare) {
       statusEl.textContent = "Predict Mode is OFF. Turn it on to guess the outcome before pressing Play.";
+    } else if (!prediction && mlCompare && mlPrediction) {
+      statusEl.textContent = "Model guess is on the canvas. Click to drop your own pin and see who gets closer!";
     } else if (!prediction) {
       statusEl.textContent = "Click anywhere on the canvas to drop your prediction pin (optional).";
     } else {
@@ -880,25 +998,113 @@ export function updatePredictionCard({ predictMode, prediction, evaluation, chal
   }
 
   if (resultEl) {
-    if (!evaluation && !challengeResult) {
+    const showMlPreview = !challenge && mlCompare && mlPrediction;
+    if (!challenge && !evaluation && !challengeResult && !mlEvaluation && !showMlPreview) {
       resultEl.classList.add("hidden");
       resultEl.innerHTML = "";
     } else {
       const parts = [];
+
+      if (challenge) {
+        const showDuelStat = mlOnline || duelWins + duelLosses > 0;
+        parts.push(`
+          <div class="challenge-stats-strip">
+            <span class="stat-pill">Solved <strong>${solvedCount}</strong></span>
+            <span class="stat-pill">Streak <strong>${challengeStreak}</strong>${bestStreak > 0 ? ` (Best ${bestStreak})` : ""}</span>
+            ${showDuelStat ? `<span class="stat-pill">vs. Model <strong>${duelWins}–${duelLosses}</strong></span>` : ""}
+          </div>
+        `);
+      }
+
       if (evaluation && !challenge) {
         const badgeClass = evaluation.accuracy >= 85 ? "badge-good" : evaluation.accuracy >= 60 ? "badge-mid" : "badge-low";
         parts.push(`
           <div class="eval-row">
-            <span class="badge ${badgeClass}">${evaluation.accuracy.toFixed(1)}% Accuracy</span>
+            <span class="badge ${badgeClass}">You: ${evaluation.accuracy.toFixed(1)}% Accuracy</span>
             <span>${evaluation.metricLabel}: actual (${evaluation.actualX.toFixed(2)} m, ${evaluation.actualY.toFixed(2)} m) · off by <strong>${evaluation.errorMeters.toFixed(2)} m</strong></span>
           </div>
         `);
       }
-      if (challengeResult) {
-        const cBadge = challengeResult.passed ? "badge-good" : "badge-low";
-        const cText = challengeResult.passed ? "CHALLENGE PASSED!" : challengeResult.hintText;
-        parts.push(`<div class="eval-row"><span class="badge ${cBadge}">${cText}</span></div>`);
+
+      if (!challenge && mlCompare && mlPrediction) {
+        const distBadge = mlPrediction.inDistribution
+          ? `<span class="badge badge-good" title="Inputs are within the model's trained physics range">High Confidence</span>`
+          : `<span class="badge badge-mid" title="Inputs are outside the model's training range, so its guess may drift">Unfamiliar Range</span>`;
+        const friendlyOod = !mlPrediction.inDistribution ? formatFriendlyOodReasons(mlPrediction.oodReasons) : "";
+        const oodHtml = friendlyOod
+          ? `<span class="ml-ood-note">Outside training data: ${friendlyOod}</span>`
+          : "";
+        const typicalErr = `Typical error: ±${mlPrediction.modelMaeMeters.toFixed(2)} m`;
+
+        if (mlEvaluation) {
+          const mlClass = mlEvaluation.accuracy >= 85 ? "badge-good" : mlEvaluation.accuracy >= 60 ? "badge-mid" : "badge-low";
+          let duelTag = "";
+          if (evaluation) {
+            const diff = mlEvaluation.errorMeters - evaluation.errorMeters;
+            if (Math.abs(diff) < 0.05) duelTag = `<span class="badge badge-mid">Tie!</span>`;
+            else if (diff > 0) duelTag = `<span class="badge badge-good">You were closer!</span>`;
+            else duelTag = `<span class="badge badge-low">Model was closer</span>`;
+          }
+          parts.push(`
+            <div class="eval-row">
+              <div class="ml-badge-row">
+                <span class="badge ${mlClass}">Model: ${mlEvaluation.accuracy.toFixed(1)}% Accuracy</span>
+                ${distBadge}
+                ${duelTag}
+              </div>
+              <span>Model guessed (${mlPrediction.predictedX.toFixed(2)} m, ${mlPrediction.predictedY.toFixed(2)} m) · off by <strong>${mlEvaluation.errorMeters.toFixed(2)} m</strong> <span class="muted" title="Average validation error (MAE) on held-out test runs">(${typicalErr})</span></span>
+              ${oodHtml}
+            </div>
+          `);
+        } else {
+          parts.push(`
+            <div class="eval-row">
+              <div class="ml-badge-row">
+                ${distBadge}
+                <span class="muted" title="Average validation error (MAE) on held-out test runs">${typicalErr}</span>
+              </div>
+              <span>Model guesses ${mlPrediction.metricLabel}: <strong>(${mlPrediction.predictedX.toFixed(2)} m, ${mlPrediction.predictedY.toFixed(2)} m)</strong></span>
+              ${oodHtml}
+            </div>
+          `);
+        }
       }
+
+      if (challengeResult) {
+        const cBadge = challengeResult.bullseye
+          ? "badge-bullseye"
+          : challengeResult.passed
+            ? "badge-good"
+            : "badge-low";
+        const cText = challengeResult.bullseye
+          ? "BULLSEYE! Direct Hit"
+          : challengeResult.passed
+            ? "CHALLENGE PASSED!"
+            : challengeResult.hintText;
+
+        let duelBadgeHtml = "";
+        let modelDetailHtml = "";
+        if (challengeModelResult && challengeModelSolution) {
+          const diff = challengeModelResult.dist - challengeResult.dist;
+          if (Math.abs(diff) < 0.05) duelBadgeHtml = `<span class="badge badge-mid">Tie vs. Model</span>`;
+          else if (diff > 0) duelBadgeHtml = `<span class="badge badge-good">You beat the Model!</span>`;
+          else duelBadgeHtml = `<span class="badge badge-low">Model was closer</span>`;
+
+          const pickedTxt = formatChosenParams(challengeModelSolution.chosenParams);
+          modelDetailHtml = `<span>Model picked <strong>${pickedTxt}</strong> → ${challengeModelResult.shortVal} (off by <strong>${challengeModelResult.dist.toFixed(2)} m</strong> vs. your <strong>${challengeResult.dist.toFixed(2)} m</strong>)</span>`;
+        }
+
+        parts.push(`
+          <div class="eval-row">
+            <div class="ml-badge-row">
+              <span class="badge ${cBadge}">${cText}</span>
+              ${duelBadgeHtml}
+            </div>
+            ${modelDetailHtml}
+          </div>
+        `);
+      }
+
       resultEl.innerHTML = parts.join("");
       resultEl.classList.remove("hidden");
     }

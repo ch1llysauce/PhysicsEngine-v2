@@ -22,6 +22,20 @@ npx serve Frontend -l 5501
 ```
 Open `http://localhost:5501` in your browser.
 
+### Optional: Start the Phase 3 Python ML Backend
+The simulator works 100% offline in pure JS. To enable **Compare ML** (Human vs. ML vs. Physics + Out-of-Distribution detection) and **Save Scenes**, run the local Flask backend in a second terminal:
+
+```powershell
+# First-time setup (creates .venv, installs pinned deps, trains ml_model.pkl)
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r Backend/requirement.txt
+.\.venv\Scripts\python.exe Backend/logic/controller.py
+
+# Start the local REST API on http://127.0.0.1:5000
+.\.venv\Scripts\python.exe Backend/app.py
+```
+Then click the **ML Offline** pill in the Predict bar (or refresh) to connect.
+
 ## Lessons & Features
 
 - **5 Mechanics Lessons**: Free Fall, Kinematics (2D Projectile Motion), Forces & Motion (`F = ma`), Friction, and Work & Energy.
@@ -52,9 +66,15 @@ Frontend/
   ui.js           Lesson configs, presets, challenge generator, DOM controls, and readouts
   export.js       JSON/CSV/WebM export and shareable experiment URL helpers
   main.js         Simulation loop, camera state, ghost sync, and replay coordination
-  api.js          Backend HTTP client (Phase 3)
+  api.js          Backend HTTP client with graceful offline fallback (Phase 3)
 
-Backend/          Python API and ML surrogate pipeline (Phase 3)
+Backend/
+  app.py          Flask REST API (/health, /predict, /scenes)
+  requirement.txt Pinned Python dependencies
+  logic/utils.py  SI physics mirror, feature extraction, and OOD bounds
+  logic/controller.py Dataset generator, model trainer, and inference controller
+  models/ml_model.pkl Trained scikit-learn HistGradientBoostingRegressor bundle
+  data/saved_scene.json Saved experiment scenes store
 HIG.md            Human Interface Guidelines for the simulator UI
 ```
 
@@ -71,7 +91,7 @@ HIG.md            Human Interface Guidelines for the simulator UI
 - Ideal vs. Reality ghost ball overlay comparing textbook vacuum motion against real drag trajectories.
 - 1-click Demo experiments (Apollo 15 Moon/Earth drops, Tennis Serve vs. Headwind, Mars Low-Gravity Arc) and shareable experiment URLs (`?exp=...`).
 
-### Phase 3: Backend API & ML Surrogate Lab (Planned)
-- Train and validate `Backend/models/ml_model.pkl` on simulated physics trajectories (including air drag cases with no simple closed-form formula).
-- Expose `/health`, `/predict`, and `/scenes` endpoints via `Backend/app.py` with pinned dependencies in `Backend/requirement.txt`.
-- Connect `Frontend/api.js` for Human vs. ML vs. Physics prediction comparison, In-Distribution vs. Out-of-Distribution indicators, honest MAE/RMSE error metrics, and offline fallback.
+### Phase 3: Backend API & ML Surrogate Lab (Complete)
+- Trained and validated `Backend/models/ml_model.pkl` on SI-unit simulated physics trajectories (including quadratic air drag and wind).
+- Exposed `/health`, `/predict`, and `/scenes` endpoints via `Backend/app.py` with pinned dependencies in `Backend/requirement.txt`.
+- Integrated `Frontend/api.js` for Human vs. ML vs. Physics prediction comparison, In-Distribution vs. Out-of-Distribution badges, honest MAE/RMSE metrics, scene persistence, and offline fallback.

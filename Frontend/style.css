@@ -302,6 +302,98 @@ select:focus-visible {
   cursor: pointer;
 }
 
+.ml-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 0.82rem;
+  color: #0f766e;
+  cursor: pointer;
+}
+
+.ml-toggle-label input[type="checkbox"]:checked {
+  background-color: #0f766e;
+  border-color: #0f766e;
+}
+
+.ml-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ml-status-chip .ml-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.ml-status-chip.online {
+  border-color: rgba(15, 118, 110, 0.35);
+  background: rgba(15, 118, 110, 0.08);
+  color: #0f766e;
+}
+
+.ml-status-chip.online .ml-dot {
+  background: #10b981;
+}
+
+.ml-ood-note {
+  font-size: 0.74rem;
+  color: var(--warn);
+  font-family: var(--mono);
+}
+
+.ml-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.challenge-stats-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.stat-pill strong {
+  color: var(--text);
+}
+
+.badge-bullseye {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+}
+
 .predict-prompt {
   font-size: 0.82rem;
   color: var(--muted);
@@ -1460,6 +1552,12 @@ label:has(> input[type="checkbox"]:disabled) {
   color: #fcd34d;
 }
 
+[data-theme="dark"] .badge-bullseye {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
 [data-theme="dark"] .badge-low {
   background: rgba(239, 68, 68, 0.16);
   color: #fca5a5;
@@ -1498,6 +1596,21 @@ label:has(> input[type="checkbox"]:disabled) {
 
 [data-theme="dark"] .toggle-label {
   color: #f59e0b;
+}
+
+[data-theme="dark"] .ml-toggle-label {
+  color: #2dd4bf;
+}
+
+[data-theme="dark"] .ml-toggle-label input[type="checkbox"]:checked {
+  background-color: #0d9488;
+  border-color: #0d9488;
+}
+
+[data-theme="dark"] .ml-status-chip.online {
+  border-color: rgba(45, 212, 191, 0.35);
+  background: rgba(45, 212, 191, 0.12);
+  color: #5eead4;
 }
 
 .nav-wrap {

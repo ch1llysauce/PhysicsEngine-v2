@@ -41,13 +41,19 @@
     </div>
 
     <div class="header-actions">
-      <select id="demoPresetSelect" class="header-select" aria-label="Load demo experiment">
+      <select id="demoPresetSelect" class="header-select" aria-label="Load demo or saved scene">
         <option value="">Demos...</option>
-        <option value="apollo15-earth">Bowling vs. Ping-Pong (Earth Air)</option>
-        <option value="apollo15-moon">Apollo 15 Drop (Moon Vacuum)</option>
-        <option value="tennis-headwind">Tennis Serve vs. Headwind</option>
-        <option value="mars-arc">Mars vs. Earth Gravity Arc</option>
+        <optgroup label="Built-in Demos">
+          <option value="apollo15-earth">Bowling vs. Ping-Pong (Earth Air)</option>
+          <option value="apollo15-moon">Apollo 15 Drop (Moon Vacuum)</option>
+          <option value="tennis-headwind">Tennis Serve vs. Headwind</option>
+          <option value="mars-arc">Mars vs. Earth Gravity Arc</option>
+        </optgroup>
+        <optgroup id="savedScenesGroup" label="Saved Scenes (Backend)" class="hidden"></optgroup>
       </select>
+      <button id="saveSceneBtn" type="button" class="btn btn-sm btn-ghost hidden" title="Save current experiment to backend">
+        <span>Save</span>
+      </button>
       <button id="shareBtn" type="button" class="btn btn-sm btn-ghost" title="Copy shareable experiment link">
         <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9.5l3-3"/><path d="M8.5 4.5l1.3-1.3a2.5 2.5 0 0 1 3.5 3.5L12 8"/><path d="M7.5 11.5l-1.3 1.3a2.5 2.5 0 0 1-3.5-3.5L4 8"/></svg>
         <span id="shareBtnLabel">Share</span>
@@ -76,6 +82,14 @@
           <input type="checkbox" id="predictModeToggle" checked />
           <span>Predict Mode</span>
         </label>
+        <label id="mlCompareWrap" class="ml-toggle-label">
+          <input type="checkbox" id="mlCompareToggle" disabled />
+          <span>Show Model Guess</span>
+        </label>
+        <button id="mlStatusChip" type="button" class="ml-status-chip offline" title="Start Backend/app.py and click to reconnect">
+          <span class="ml-dot"></span>
+          <span id="mlStatusText">Model Offline · Retry</span>
+        </button>
         <span id="predictPromptText" class="predict-prompt">Click on the canvas to drop a prediction pin before pressing Play.</span>
         <button id="clearPinBtn" type="button" class="btn btn-sm btn-ghost hidden">Clear Pin</button>
       </div>

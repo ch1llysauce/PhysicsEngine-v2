@@ -493,9 +493,21 @@ function drawVector(ctx, startX, startY, vx, vyCanvas, scalePxPerUnit, color, la
 }
 
 /**
- * Draws the user's prediction pin, challenge target zone, and non-overlapping pill tags.
+ * Draws the user's prediction pin, ML surrogate pin, challenge target zone, and non-overlapping pill tags.
  */
-export function drawPredictionOverlay(ctx, prediction, evaluation, challenge, cssHeight, ppm = PIXELS_PER_METER, challengeResult = null, panX = 0, panY = 0) {
+export function drawPredictionOverlay(
+  ctx,
+  prediction,
+  evaluation,
+  challenge,
+  cssHeight,
+  ppm = PIXELS_PER_METER,
+  challengeResult = null,
+  panX = 0,
+  panY = 0,
+  mlPrediction = null,
+  mlEvaluation = null
+) {
   const cssW = ctx.canvas.clientWidth || 800;
 
   if (challenge) {
@@ -553,6 +565,56 @@ export function drawPredictionOverlay(ctx, prediction, evaluation, challenge, cs
         align: tagAlign,
         maxW: cssW
       });
+    }
+    ctx.restore();
+  }
+
+  // Draw ML Surrogate Prediction Diamond Marker (teal in-dist, amber-rose tint if OOD)
+  if (mlPrediction && !challenge) {
+    const dark = isDarkMode();
+    const { cx: mx, cy: my } = worldToCanvas(mlPrediction.predictedX, mlPrediction.predictedY, cssHeight, ppm, panX, panY);
+    const inDist = mlPrediction.inDistribution !== false;
+    const mlColor = inDist ? (dark ? "#2dd4bf" : "#0f766e") : (dark ? "#fbbf24" : "#b45309");
+    const mlBg = inDist ? (dark ? "#134e4a" : "#0f766e") : (dark ? "#78350f" : "#b45309");
+
+    ctx.save();
+    ctx.fillStyle = mlColor;
+    ctx.strokeStyle = dark ? "#0f172a" : "#ffffff";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(mx, my - 8);
+    ctx.lineTo(mx + 8, my);
+    ctx.lineTo(mx, my + 8);
+    ctx.lineTo(mx - 8, my);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    const tagPrefix = inDist ? "Model" : "Model (Unsure)";
+    const mlTagY = my < 40 ? my + 22 : my - 22;
+    drawPillTag(
+      ctx,
+      `${tagPrefix} (${mlPrediction.predictedX.toFixed(1)}, ${mlPrediction.predictedY.toFixed(1)}m)`,
+      mx,
+      mlTagY,
+      { bg: mlBg, fg: "#f8fafc", align: "center", maxW: cssW }
+    );
+
+    if (mlEvaluation) {
+      const actual = worldToCanvas(mlEvaluation.actualX, mlEvaluation.actualY, cssHeight, ppm, panX, panY);
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = mlColor;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(mx, my);
+      ctx.lineTo(actual.cx, actual.cy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.beginPath();
+      ctx.arc(actual.cx, actual.cy, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#059669";
+      ctx.fill();
     }
     ctx.restore();
   }

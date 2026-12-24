@@ -38,6 +38,8 @@ import {
   updateMultiBallStats,
   updateTelemetryReadout,
   updatePredictionCard,
+  syncMlStatusUI,
+  renderSavedScenesDropdown,
   syncActionButtons,
   renderEquationsPanel,
   updateEquationPanel
@@ -51,6 +53,13 @@ import {
   readExperimentFromSearch,
   copyTextToClipboard
 } from "./export.js";
+import {
+  checkBackendHealth,
+  requestMlPrediction,
+  requestMlChallengeSolve,
+  fetchSavedScenes,
+  saveSceneToBackend
+} from "./api.js";
 
 const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
@@ -113,10 +122,26 @@ let replayElapsedMs = 0;
 let predictMode = true;
 let prediction = null;
 let evaluation = null;
+let mlOnline = false;
+let mlModelLoaded = false;
+let mlCompare = false;
+let mlPrediction = null;
+let mlEvaluation = null;
+let mlRequestSeq = 0;
+let mlDebounceTimer = null;
+let savedScenesCache = [];
 let activeChallenge = null;
 let challengeResult = null;
+let challengeModelSolution = null;
+let challengeModelGhost = null;
+let challengeModelResult = null;
 let challengeCredited = false;
+let challengeDuelCredited = false;
 let solvedCount = parseInt(localStorage.getItem("challengesSolved") || "0", 10) || 0;
+let challengeStreak = parseInt(localStorage.getItem("challengeStreak") || "0", 10) || 0;
+let bestStreak = parseInt(localStorage.getItem("challengeBestStreak") || "0", 10) || 0;
+let duelWins = parseInt(localStorage.getItem("challengeDuelWins") || "0", 10) || 0;
+let duelLosses = parseInt(localStorage.getItem("challengeDuelLosses") || "0", 10) || 0;
 
 let activeEquationId = null;
 let showFormulaGuide = true;
@@ -191,6 +216,11 @@ function fitAllObjects(shouldRender = true) {
     minX = Math.min(minX, prediction.x - 3);
     maxX = Math.max(maxX, prediction.x + 3);
     maxY = Math.max(maxY, prediction.y + 3);
+  }
+  if (mlCompare && mlPrediction && !activeChallenge) {
+    minX = Math.min(minX, mlPrediction.predictedX - 3);
+    maxX = Math.max(maxX, mlPrediction.predictedX + 3);
+    maxY = Math.max(maxY, mlPrediction.predictedY + 3);
   }
 
   const plotW = Math.max(80, cssWidth - ORIGIN_X - 16);
@@ -373,7 +403,8 @@ function recordSnapshot() {
     time: Math.round(simTime * 1000),
     lesson: currentLesson,
     objects: cloneObjectsForSnapshot(objects),
-    ghosts: cloneObjectsForSnapshot(ghostObjects)
+    ghosts: cloneObjectsForSnapshot(ghostObjects),
+    challengeGhost: challengeModelGhost ? cloneObjectsForSnapshot([challengeModelGhost])[0] : null
   });
 }
 
@@ -412,6 +443,7 @@ function handleUndo() {
   simTime = 0;
   recordedFrames = [];
   evaluation = null;
+  mlEvaluation = null;
   challengeResult = null;
 
   envState = { ...snap.envState };
@@ -439,6 +471,7 @@ function handleUndo() {
     }
     renderEquationsPanel(currentLesson, activeEquationId, handleSelectEquation, envState.airDrag);
   }
+  scheduleMlPrediction(true);
   updateUIState();
   renderScene();
 }
@@ -467,9 +500,15 @@ function switchLesson(lesson, overrideParams = null, challenge = null) {
     };
   }
   challengeResult = null;
+  challengeModelSolution = null;
+  challengeModelGhost = null;
+  challengeModelResult = null;
   challengeCredited = false;
+  challengeDuelCredited = false;
   prediction = null;
   evaluation = null;
+  mlPrediction = null;
+  mlEvaluation = null;
   zoom = 1;
   panX = DEFAULT_PAN_X;
   panY = 0;
@@ -517,6 +556,27 @@ function switchLesson(lesson, overrideParams = null, challenge = null) {
 
   resetSimulation(false);
   handleAddBall();
+  if (challenge) {
+    fetchChallengeMlAttempt(lesson, challenge);
+  }
+}
+
+async function fetchChallengeMlAttempt(lesson, challenge) {
+  if (!mlOnline || !mlModelLoaded || !challenge) return;
+  const fieldCfg = LESSON_CONFIG[lesson]?.fields?.find((f) => f.id === challenge.highlightField);
+  const res = await requestMlChallengeSolve({
+    lesson,
+    baseParams: challenge.defaults,
+    tuneField: challenge.highlightField,
+    minVal: fieldCfg?.min ?? 0,
+    maxVal: fieldCfg?.max ?? 25,
+    step: fieldCfg?.step ?? 0.05,
+    targetX: challenge.targetX,
+    targetY: challenge.targetY
+  });
+  if (res.ok && res.solution && activeChallenge === challenge) {
+    challengeModelSolution = res.solution;
+  }
 }
 
 function applyEnvToLessonSliders(lesson) {
@@ -604,6 +664,7 @@ function handleApplyPresetAll() {
   simTime = 0;
   recordedFrames = [];
   evaluation = null;
+  mlEvaluation = null;
   challengeResult = null;
 
   objects = sourceList.map((o) => {
@@ -630,6 +691,7 @@ function handleApplyPresetAll() {
   rebuildGhosts();
   const active = getSelectedBall();
   if (active?.spawnParams) syncSliderInputs(currentLesson, active.spawnParams);
+  scheduleMlPrediction(true);
   updateUIState();
   renderScene();
 }
@@ -734,6 +796,7 @@ function handleAddBall() {
   selectedBallIndex = objects.length - 1;
   initialObjects = cloneObjectsForSnapshot(objects);
   rebuildGhosts();
+  scheduleMlPrediction(true);
   updateUIState();
   renderScene();
 }
@@ -833,6 +896,7 @@ function handleRandomizeBalls() {
   initialObjects = cloneObjectsForSnapshot(objects);
   rebuildGhosts();
   syncSliderInputs(currentLesson, objects[0].spawnParams);
+  scheduleMlPrediction(true);
   updateUIState();
   renderScene();
 }
@@ -863,6 +927,7 @@ function handleResetSingleBall() {
   simTime = 0;
   recordedFrames = [];
   evaluation = null;
+  mlEvaluation = null;
   challengeResult = null;
   const params = readLessonParams(currentLesson, envState);
   const obj = createPhysicsObject(currentLesson, params);
@@ -883,6 +948,7 @@ function handleParamChange(changedFieldId = null) {
   simTime = 0;
   recordedFrames = [];
   evaluation = null;
+  mlEvaluation = null;
   challengeResult = null;
 
   if (changedFieldId && !changedFieldId.startsWith("__")) {
@@ -940,6 +1006,7 @@ function handleParamChange(changedFieldId = null) {
   }
   initialObjects = cloneObjectsForSnapshot(objects);
   rebuildGhosts();
+  scheduleMlPrediction(false);
   updateUIState();
   renderScene();
 }
@@ -992,6 +1059,14 @@ function toggleStartPause() {
   if (!isStarted && !isFinished && objects.length > 0) {
     initialObjects = cloneObjectsForSnapshot(objects);
     rebuildGhosts();
+    if (activeChallenge && challengeModelSolution) {
+      const mParams = { ...activeChallenge.defaults, ...challengeModelSolution.chosenParams };
+      challengeModelGhost = createPhysicsObject(currentLesson, mParams);
+      challengeModelGhost.spawnParams = mParams;
+    } else {
+      challengeModelGhost = null;
+    }
+    challengeModelResult = null;
     isStarted = true;
     isPaused = false;
     simTime = 0;
@@ -1021,12 +1096,43 @@ function finishSimulation() {
     if (prediction) {
       evaluation = evaluatePrediction(prediction, primary, currentLesson);
     }
+    if (mlCompare && mlPrediction && !activeChallenge) {
+      mlEvaluation = evaluatePrediction(
+        { x: mlPrediction.predictedX, y: mlPrediction.predictedY },
+        primary,
+        currentLesson
+      );
+    }
     if (activeChallenge) {
-      challengeResult = evaluateChallenge(activeChallenge, primary, currentLesson);
-      if (challengeResult.passed && !challengeCredited) {
-        challengeCredited = true;
-        solvedCount += 1;
-        localStorage.setItem("challengesSolved", String(solvedCount));
+      challengeResult = evaluateChallenge(activeChallenge, primary, currentLesson, "objects");
+      if (challengeModelGhost) {
+        challengeModelResult = evaluateChallenge(activeChallenge, challengeModelGhost, currentLesson, "challengeGhost");
+      }
+      if (challengeResult.passed) {
+        if (!challengeCredited) {
+          challengeCredited = true;
+          solvedCount += 1;
+          challengeStreak += 1;
+          bestStreak = Math.max(bestStreak, challengeStreak);
+          localStorage.setItem("challengesSolved", String(solvedCount));
+          localStorage.setItem("challengeStreak", String(challengeStreak));
+          localStorage.setItem("challengeBestStreak", String(bestStreak));
+        }
+      } else {
+        challengeStreak = 0;
+        localStorage.setItem("challengeStreak", "0");
+      }
+
+      if (challengeModelResult && !challengeDuelCredited) {
+        challengeDuelCredited = true;
+        const diff = challengeModelResult.dist - challengeResult.dist;
+        if (diff > 0.05) {
+          duelWins += 1;
+          localStorage.setItem("challengeDuelWins", String(duelWins));
+        } else if (diff < -0.05) {
+          duelLosses += 1;
+          localStorage.setItem("challengeDuelLosses", String(duelLosses));
+        }
       }
     }
   }
@@ -1048,7 +1154,7 @@ function finishSimulation() {
   renderScene();
 }
 
-function evaluateChallenge(challenge, obj, lesson) {
+function evaluateChallenge(challenge, obj, lesson, frameSource = "objects") {
   let checkX = obj.x;
   let checkY = Math.max(0, obj.y - obj.radius);
   let detailText = "";
@@ -1081,7 +1187,7 @@ function evaluateChallenge(challenge, obj, lesson) {
       : "Slid too far! Increase Friction (μ) or lower Slide Speed Vx";
   } else if (lesson === "forces") {
     const pathPts = recordedFrames
-      .map((f) => f.objects?.[0])
+      .map((f) => (frameSource === "challengeGhost" ? f.challengeGhost : f.objects?.[0]))
       .filter(Boolean)
       .map((o) => ({ x: o.x, y: Math.max(0, o.y - o.radius) }));
 
@@ -1111,7 +1217,8 @@ function evaluateChallenge(challenge, obj, lesson) {
 
   const dist = Math.hypot(checkX - challenge.targetX, checkY - challenge.targetY);
   const passed = dist <= challenge.toleranceM / 2;
-  return { passed, actualX: checkX, actualY: checkY, detailText, hintText, shortVal };
+  const bullseye = dist <= challenge.toleranceM * 0.25;
+  return { passed, bullseye, dist, actualX: checkX, actualY: checkY, detailText, hintText, shortVal };
 }
 
 function closestPointOnSegment(ax, ay, bx, by, px, py) {
@@ -1132,6 +1239,9 @@ function startReplay() {
   replayElapsedMs = 0;
   objects = cloneObjectsForSnapshot(recordedFrames[0].objects);
   ghostObjects = cloneObjectsForSnapshot(recordedFrames[0].ghosts ?? []);
+  challengeModelGhost = recordedFrames[0].challengeGhost
+    ? cloneObjectsForSnapshot([recordedFrames[0].challengeGhost])[0]
+    : null;
 
   const slider = document.getElementById("replaySlider");
   if (slider) {
@@ -1155,8 +1265,11 @@ function resetSimulation(clearChallenge = true) {
   objects = [];
   ghostObjects = [];
   initialGhostObjects = [];
+  challengeModelGhost = null;
+  challengeModelResult = null;
   recordedFrames = [];
   evaluation = null;
+  mlEvaluation = null;
   challengeResult = null;
   if (clearChallenge) {
     activeChallenge = null;
@@ -1279,11 +1392,29 @@ function updateUIState() {
     predictMode,
     prediction,
     evaluation,
+    mlCompare,
+    mlPrediction,
+    mlEvaluation,
+    mlOnline: mlOnline && mlModelLoaded,
     challenge: activeChallenge,
     challengeResult,
+    challengeModelSolution,
+    challengeModelResult,
     isFinished,
     isStarted,
-    solvedCount
+    solvedCount,
+    challengeStreak,
+    bestStreak,
+    duelWins,
+    duelLosses
+  });
+
+  syncMlStatusUI({
+    online: mlOnline,
+    modelLoaded: mlModelLoaded,
+    mlCompare,
+    hasChallenge: Boolean(activeChallenge),
+    isRunning: isStarted || isReplaying
   });
 
   const activeBall = getSelectedBall();
@@ -1312,11 +1443,37 @@ function renderScene() {
   drawEnvironment(ctx, cssWidth, cssHeight, ppm, panX, panY);
   beginWorldClip(ctx, cssWidth, cssHeight);
   drawEquationGuide(ctx, activeEquationGuide, cssWidth, cssHeight, ppm, panX, panY);
-  drawPredictionOverlay(ctx, prediction, evaluation, activeChallenge, cssHeight, ppm, challengeResult, panX, panY);
+  drawPredictionOverlay(
+    ctx,
+    prediction,
+    evaluation,
+    activeChallenge,
+    cssHeight,
+    ppm,
+    challengeResult,
+    panX,
+    panY,
+    mlCompare && !activeChallenge ? mlPrediction : null,
+    mlCompare && !activeChallenge ? mlEvaluation : null
+  );
 
   if (currentLesson) {
     const showIndex = objects.length > 1;
     const showLabel = objects.length === 1;
+
+    // Render Model's Challenge Duel ghost during/after run (never before Play so zero spoilers)
+    if (activeChallenge && challengeModelGhost && (isStarted || isFinished || isReplaying)) {
+      drawTrail(ctx, challengeModelGhost, cssHeight, currentLesson, ppm, panX, panY, { isGhost: true });
+      const real = objects[0];
+      const separated = real ? Math.hypot(challengeModelGhost.x - real.x, challengeModelGhost.y - real.y) > 0.45 : true;
+      drawPhysicsObject(ctx, challengeModelGhost, cssHeight, currentLesson, ppm, {
+        panX,
+        panY,
+        isGhost: true,
+        showGhostTag: separated,
+        ghostTagText: "Model"
+      });
+    }
 
     // Render comparison ghost trajectories & bodies underneath real balls
     if (ghostObjects.length > 0 && envState.showGhost && !activeChallenge) {
@@ -1437,6 +1594,9 @@ function tick(now) {
       if (ghostMode !== "previous" && ghostObjects.length > 0) {
         stepPhysics(ghostObjects, currentLesson, FIXED_DT, simTime, ghostParams);
       }
+      if (activeChallenge && challengeModelGhost) {
+        stepPhysics([challengeModelGhost], currentLesson, FIXED_DT, simTime, challengeModelGhost.spawnParams ?? params);
+      }
       accumulator -= FIXED_DT;
     }
 
@@ -1478,6 +1638,9 @@ function tick(now) {
     const frame = recordedFrames[replayIndex];
     objects = cloneObjectsForSnapshot(frame.objects);
     ghostObjects = cloneObjectsForSnapshot(frame.ghosts ?? []);
+    challengeModelGhost = frame.challengeGhost
+      ? cloneObjectsForSnapshot([frame.challengeGhost])[0]
+      : null;
 
     const slider = document.getElementById("replaySlider");
     if (slider) slider.value = String(replayIndex);
@@ -1852,6 +2015,8 @@ document.getElementById("predictModeToggle")?.addEventListener("change", (e) => 
 document.getElementById("clearPinBtn")?.addEventListener("click", () => {
   prediction = null;
   evaluation = null;
+  mlPrediction = null;
+  mlEvaluation = null;
   updateUIState();
   renderScene();
 });
@@ -1872,6 +2037,9 @@ document.getElementById("replaySlider")?.addEventListener("input", (e) => {
   replayElapsedMs = recordedFrames[idx].time;
   objects = cloneObjectsForSnapshot(recordedFrames[idx].objects);
   ghostObjects = cloneObjectsForSnapshot(recordedFrames[idx].ghosts ?? []);
+  challengeModelGhost = recordedFrames[idx].challengeGhost
+    ? cloneObjectsForSnapshot([recordedFrames[idx].challengeGhost])[0]
+    : null;
   renderScene();
   updateUIState();
 });
@@ -1886,16 +2054,129 @@ document.getElementById("exportJsonBtn")?.addEventListener("click", () => downlo
 document.getElementById("exportCsvBtn")?.addEventListener("click", () => downloadCsv(recordedFrames, currentLesson));
 document.getElementById("exportWebmBtn")?.addEventListener("click", handleDownloadWebm);
 
+function scheduleMlPrediction(immediate = false) {
+  clearTimeout(mlDebounceTimer);
+  if (!mlCompare || !mlOnline || !mlModelLoaded || !currentLesson || activeChallenge || objects.length === 0) {
+    if (!mlCompare) {
+      mlPrediction = null;
+      mlEvaluation = null;
+    }
+    return;
+  }
+
+  const runFetch = async () => {
+    const seq = ++mlRequestSeq;
+    const primary = initialObjects[0] ?? objects[0];
+    const params = primary?.spawnParams ?? readLessonParams(currentLesson, envState);
+    const res = await requestMlPrediction(currentLesson, params);
+    if (seq !== mlRequestSeq) return;
+    if (res.offline) {
+      mlOnline = false;
+      mlModelLoaded = false;
+      mlCompare = false;
+      mlPrediction = null;
+      mlEvaluation = null;
+      updateUIState();
+      renderScene();
+      return;
+    }
+    if (res.ok && res.prediction) {
+      mlPrediction = res.prediction;
+      mlEvaluation = null;
+      updateUIState();
+      renderScene();
+    }
+  };
+
+  if (immediate) runFetch();
+  else mlDebounceTimer = setTimeout(runFetch, 180);
+}
+
+async function refreshBackendStatus(autoEnable = false) {
+  const health = await checkBackendHealth();
+  mlOnline = health.online;
+  mlModelLoaded = health.modelLoaded;
+  if (!mlOnline || !mlModelLoaded) {
+    mlCompare = false;
+    mlPrediction = null;
+    mlEvaluation = null;
+    savedScenesCache = [];
+    renderSavedScenesDropdown([]);
+  } else {
+    if (autoEnable) mlCompare = true;
+    const sc = await fetchSavedScenes();
+    if (sc.ok) {
+      savedScenesCache = sc.scenes;
+      renderSavedScenesDropdown(savedScenesCache);
+    }
+    if (mlCompare) scheduleMlPrediction(true);
+  }
+  updateUIState();
+  renderScene();
+}
+
+async function handleSaveScene() {
+  if (!mlOnline || !currentLesson || objects.length === 0) return;
+  const defaultName = `${LESSON_CONFIG[currentLesson]?.title ?? currentLesson} (${envState.planet})`;
+  const name = window.prompt("Save scene name:", defaultName);
+  if (!name || !name.trim()) return;
+
+  const res = await saveSceneToBackend(name.trim(), getCurrentExperimentSnapshot());
+  if (!res.ok) {
+    if (res.offline) {
+      mlOnline = false;
+      updateUIState();
+    }
+    alert(`Could not save scene: ${res.error || "Backend offline"}`);
+    return;
+  }
+  const sc = await fetchSavedScenes();
+  if (sc.ok) {
+    savedScenesCache = sc.scenes;
+    renderSavedScenesDropdown(savedScenesCache);
+  }
+}
+
+document.getElementById("mlCompareToggle")?.addEventListener("change", (e) => {
+  mlCompare = Boolean(e.target.checked) && mlOnline && mlModelLoaded;
+  if (!mlCompare) {
+    mlPrediction = null;
+    mlEvaluation = null;
+    updateUIState();
+    renderScene();
+  } else {
+    scheduleMlPrediction(true);
+    updateUIState();
+  }
+});
+
+document.getElementById("mlStatusChip")?.addEventListener("click", () => {
+  refreshBackendStatus(false);
+});
+
+document.getElementById("saveSceneBtn")?.addEventListener("click", handleSaveScene);
+
 document.getElementById("demoPresetSelect")?.addEventListener("change", (e) => {
-  const demoId = e.target.value;
-  if (!demoId) {
+  const val = e.target.value;
+  if (!val) {
     setActiveDemo("");
     return;
   }
-  const demo = DEMO_PRESETS[demoId];
+  if (val.startsWith("scene:")) {
+    const sceneId = val.slice(6);
+    const found = savedScenesCache.find((s) => s.id === sceneId);
+    if (found?.state) {
+      loadExperimentState(found.state);
+      setActiveDemo(val);
+      scheduleMlPrediction(true);
+    }
+    return;
+  }
+  const demo = DEMO_PRESETS[val];
   if (demo) {
     loadExperimentState(demo);
-    setActiveDemo(demoId);
+    setActiveDemo(val);
+    scheduleMlPrediction(true);
   }
 });
 
@@ -1981,4 +2262,5 @@ if (!sharedExperiment || !loadExperimentState(sharedExperiment)) {
   const savedLesson = localStorage.getItem("currentLesson");
   switchLesson(LESSON_CONFIG[savedLesson] ? savedLesson : "freefall");
 }
+refreshBackendStatus(false);
 requestAnimationFrame(tick);
