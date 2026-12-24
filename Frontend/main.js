@@ -128,6 +128,8 @@ let prediction = null;
 let evaluation = null;
 let mlOnline = false;
 let mlModelLoaded = false;
+let mlChecking = false;
+let mlStatusError = "";
 let mlCompare = false;
 let mlPrediction = null;
 let mlEvaluation = null;
@@ -1425,7 +1427,9 @@ function updateUIState() {
     mlCompare,
     hasChallenge: Boolean(activeChallenge),
     isRunning: isStarted || isReplaying,
-    hasSelectedSavedScene: activeDemoId.startsWith("scene:")
+    hasSelectedSavedScene: activeDemoId.startsWith("scene:"),
+    isChecking: mlChecking,
+    statusError: mlStatusError
   });
 
   const activeBall = getSelectedBall();
@@ -2169,9 +2173,14 @@ function scheduleMlPrediction(immediate = false) {
 }
 
 async function refreshBackendStatus(autoEnable = false) {
+  mlChecking = true;
+  mlStatusError = "";
+  updateUIState();
   const health = await checkBackendHealth();
+  mlChecking = false;
   mlOnline = health.online;
   mlModelLoaded = health.modelLoaded;
+  mlStatusError = health.error || "";
   if (!mlOnline || !mlModelLoaded) {
     mlCompare = false;
     mlPrediction = null;

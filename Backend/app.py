@@ -37,7 +37,7 @@ app = Flask(__name__)
 _allowed_origins: List[str] = [
     r"^http://localhost(:\d+)?$",
     r"^http://127\.0\.0\.1(:\d+)?$",
-    r"^https://[a-zA-Z0-9-]+\.vercel\.app$",
+    r"^https://[a-zA-Z0-9.-]+\.vercel\.app$",
 ]
 _extra_origins = os.environ.get("ALLOWED_ORIGINS", "")
 for _origin in _extra_origins.split(","):

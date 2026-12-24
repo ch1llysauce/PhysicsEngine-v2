@@ -831,7 +831,16 @@ export function updateTelemetryReadout(obj, timeSec) {
   set("telEnergy", `${tel.pe.toFixed(1)} / ${tel.ke.toFixed(1)} J`);
 }
 
-export function syncMlStatusUI({ online, modelLoaded, mlCompare, hasChallenge, isRunning, hasSelectedSavedScene = false }) {
+export function syncMlStatusUI({
+  online,
+  modelLoaded,
+  mlCompare,
+  hasChallenge,
+  isRunning,
+  hasSelectedSavedScene = false,
+  isChecking = false,
+  statusError = ""
+}) {
   const chip = document.getElementById("mlStatusChip");
   const textEl = document.getElementById("mlStatusText");
   const toggle = document.getElementById("mlCompareToggle");
@@ -845,10 +854,15 @@ export function syncMlStatusUI({ online, modelLoaded, mlCompare, hasChallenge, i
     chip.classList.toggle("hidden", ready);
     chip.classList.toggle("online", ready);
     chip.classList.toggle("offline", !ready);
-    chip.title = "ML backend offline. Click to reconnect";
+    chip.disabled = isChecking;
+    chip.title = isChecking
+      ? "Connecting to ML backend..."
+      : statusError
+        ? `ML backend offline (${statusError}). Click to retry`
+        : "ML backend offline. Click to reconnect";
   }
   if (textEl) {
-    textEl.textContent = "Model Offline · Retry";
+    textEl.textContent = isChecking ? "Connecting..." : "Model Offline · Retry";
   }
   if (wrap) {
     wrap.classList.toggle("hidden", !ready);

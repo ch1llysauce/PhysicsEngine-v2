@@ -7,7 +7,7 @@ import { PHYSICS_CONFIG } from "./config.js";
 
 const LOCAL_API_BASE = "http://127.0.0.1:5000";
 const LOCAL_TIMEOUT_MS = 2500;
-const CLOUD_TIMEOUT_MS = 20000;
+const CLOUD_TIMEOUT_MS = 45000;
 
 function isLocalFrontendHost() {
   try {
@@ -53,13 +53,14 @@ async function fetchJson(path, options = {}) {
   const defaultTimeout = isLocalApi ? LOCAL_TIMEOUT_MS : CLOUD_TIMEOUT_MS;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? defaultTimeout);
+  const headers = { ...(options.headers ?? {}) };
+  if (options.body !== undefined && !headers["Content-Type"]) {
+    headers["Content-Type"] = "application/json";
+  }
   try {
     const res = await fetch(`${baseUrl}${path}`, {
       ...options,
-      headers: {
-        "Content-Type": "application/json",
-        ...(options.headers ?? {})
-      },
+      headers,
       signal: controller.signal
     });
     const data = await res.json().catch(() => null);
@@ -68,7 +69,9 @@ async function fetchJson(path, options = {}) {
     }
     return { ok: true, offline: false, status: res.status, data };
   } catch (err) {
-    return { ok: false, offline: true, status: 0, error: err?.message || "Backend unreachable", data: null };
+    const msg = err?.name === "AbortError" ? "Request timed out" : (err?.message || "Backend unreachable");
+    console.warn(`[PhysicsEngine ML] ${baseUrl}${path} failed:`, msg);
+    return { ok: false, offline: true, status: 0, error: msg, data: null };
   } finally {
     clearTimeout(timer);
   }
