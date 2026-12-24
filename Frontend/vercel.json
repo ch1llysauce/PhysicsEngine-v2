@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/ml-api/:path*",
+      "destination": "https://physicsengine-v2-ml.onrender.com/:path*"
+    }
+  ]
+}

@@ -37,7 +37,10 @@ export function getApiBaseUrl() {
   }
 
   const configured = (PHYSICS_CONFIG?.mlApiUrl || "").trim().replace(/\/+$/, "");
-  if (configured && /^https?:\/\//i.test(configured)) {
+  if (!isLocalFrontendHost() && configured && (/^https?:\/\//i.test(configured) || configured.startsWith("/"))) {
+    return configured;
+  }
+  if (isLocalFrontendHost() && configured && /^https?:\/\//i.test(configured)) {
     return configured;
   }
   return isLocalFrontendHost() ? LOCAL_API_BASE : "";
@@ -79,7 +82,7 @@ async function fetchJson(path, options = {}) {
 
 export async function checkBackendHealth() {
   const isLocalApi = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(getApiBaseUrl());
-  const res = await fetchJson("/health", { method: "GET", timeoutMs: isLocalApi ? 1800 : CLOUD_TIMEOUT_MS });
+  const res = await fetchJson("/status", { method: "GET", timeoutMs: isLocalApi ? 1800 : CLOUD_TIMEOUT_MS });
   if (!res.ok) {
     return { online: false, modelLoaded: false, model: null, error: res.error };
   }

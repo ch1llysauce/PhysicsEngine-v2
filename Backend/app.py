@@ -93,6 +93,7 @@ def index():
 
 
 @app.get("/health")
+@app.get("/status")
 def health():
     try:
         summary = get_model_summary()
