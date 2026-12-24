@@ -1,6 +1,6 @@
 # PhysicsEngine v2 (2D Physics Lab)
 
-Interactive 2D classical mechanics simulator built in SI units (`m`, `s`, `m/s`, `m/s²`, `N`, `kg`, `J`) with real-time analytical equations, prediction scoring, challenge targets, and live telemetry graphs.
+Interactive 2D classical mechanics simulator built in SI units (`m`, `s`, `m/s`, `m/s²`, `N`, `kg`, `J`) with real-time analytical KaTeX equations, air drag & wind ghosts, ML surrogate comparison with out-of-distribution checks, and Supabase cloud scene syncing.
 
 ## How to Run Locally
 
@@ -22,8 +22,8 @@ npx serve Frontend -l 5501
 ```
 Open `http://localhost:5501` in your browser.
 
-### Optional: Start the Phase 3 Python ML Backend
-The simulator works 100% offline in pure JS. To enable **Compare ML** (Human vs. ML vs. Physics + Out-of-Distribution detection) and **Save Scenes**, run the local Flask backend in a second terminal:
+### Optional: Run the Local Python ML Backend
+The simulator runs 100% client-side in pure JS even if the backend is offline. When running on `localhost`, `Frontend/api.js` connects to `http://127.0.0.1:5000` by default (unless overridden via `?api=...` or `localStorage.physicsApiUrl`):
 
 ```powershell
 # First-time setup (creates .venv, installs pinned deps, trains ml_model.pkl)
@@ -34,17 +34,25 @@ python -m venv .venv
 # Start the local REST API on http://127.0.0.1:5000
 .\.venv\Scripts\python.exe Backend/app.py
 ```
-Then click the **ML Offline** pill in the Predict bar (or refresh) to connect.
+
+## Cloud Architecture & Deployment
+
+- **Frontend (Vercel)**: Set **Root Directory** to `Frontend` and **Framework Preset** to `Other`. `Frontend/vercel.json` proxies `/ml-api/*` same-origin to Render so ML requests avoid cross-origin adblocker blocks and CORS issues.
+- **ML Surrogate API (Render)**: Configured via `render.yaml` (`gunicorn --chdir Backend app:app --bind 0.0.0.0:$PORT --workers 1 --threads 2 --timeout 60`, `/health` check).
+- **Cloud Auth & Saved Scenes (Supabase)**:
+  - Guest Mode stays open for the simulator, built-in demos, and ML predictions.
+  - Signing in via **Google OAuth** or **Email & Password** (including show/hide password toggle and forgot/recovery password flow) syncs per-user scenes to `public.physics_scenes` in Supabase Postgres with strict Row-Level Security (`(select auth.uid()) = user_id`).
+  - Run `Backend/supabase_schema.sql` once in the Supabase SQL Editor to create `public.physics_scenes` and its RLS policies.
+  - `.github/workflows/keep-supabase-alive.yml` runs twice weekly (`cron: '0 12 * * 1,4'`) to keep the Supabase free-tier project active.
 
 ## Lessons & Features
 
 - **5 Mechanics Lessons**: Free Fall, Kinematics (2D Projectile Motion), Forces & Motion (`F = ma`), Friction, and Work & Energy.
-- **Predict Mode**: Drop a prediction pin on the canvas before running to score your accuracy in meters.
-- **Challenge Mode**: Randomized targets with parameter highlighting and pass/miss feedback (visual guides stay hidden until the run finishes).
-- **Equations & Live Computation**: Interactive KaTeX formulas with live numerical substitution, highlighted computed results, and toggleable canvas guides.
-- **Multi-Ball & Collisions**: Spawn up to 10 balls, randomize scenes, click any ball to inspect or edit it, and observe elastic/inelastic collisions.
-- **Camera, Replay & Export**: Scroll-wheel cursor zoom, `+ / -`, pan, Auto Fit, frame scrubber with playback speed (`0.5x`, `1x`, `2x`), and JSON / CSV / WebM export.
-- **Light & Dark Mode**: Warm-paper light theme and carbon-graphite dark theme aligned with `HIG.md`.
+- **Predict Mode & Challenge Mode**: Drop prediction pins on the canvas, compete against randomized challenges with Challenge Duel (`Human vs. ML`), and keep guides hidden until completion.
+- **Textbook Ideal vs. Real World**: Quadratic air drag, wind speed, planet presets (Earth, Moon, Mars, Jupiter), object presets (Bowling, Basketball, Tennis, Ping-Pong), and 3 Ghost comparison modes (`Vacuum`, `Earth`, `Previous Run`) rendered on both canvas and live telemetry chart.
+- **Equations & Live Computation**: Interactive KaTeX formulas with live numerical substitution, computed results, and toggleable canvas guides.
+- **Multi-Ball, Replay Keyframes & Export**: Up to 10 colliding balls, randomizer, cursor-anchored zoom + Auto Fit, clickable replay keyframe pills (`Start`, `Peak` / `Bounce Peak`, `Impact`, `Stop`) with color-coded slider track marks, draggable live telemetry chart scrubbing, URL share (`?exp=...`), and JSON / CSV / WebM export.
+- **Light & Dark Mode**: Warm-paper light theme and carbon-graphite dark theme aligned with `HIG.md`, including an adaptive brand logo and favicon.
 
 ## Keyboard Shortcuts
 
@@ -58,23 +66,33 @@ Then click the **ML Offline** pill in the Predict bar (or refresh) to connect.
 
 ```text
 Frontend/
-  index.html      App layout and controls
-  style.css       Light/dark themes and responsive styles
+  index.html      App layout, dialogs (Help & Cloud Account), and controls
+  style.css       Light/dark HIG themes, auth/keyframe styles, and responsive layout
+  favicon.svg     Adaptive light/dark brand icon
+  config.js       Public runtime config (ML proxy path + public Supabase URL/key)
   physics.js      Pure SI-unit physics engine (Velocity Verlet, collisions, telemetry)
   equations.js    Per-lesson LaTeX formulas, live substitution, and canvas guides
-  draw.js         HiDPI canvas renderer, vectors, overlays, and live telemetry chart
-  ui.js           Lesson configs, presets, challenge generator, DOM controls, and readouts
+  draw.js         HiDPI canvas renderer, vectors, overlays, and scrubbable telemetry chart
+  ui.js           Lesson configs, presets, challenge generator, keyframes, and DOM controls
   export.js       JSON/CSV/WebM export and shareable experiment URL helpers
-  main.js         Simulation loop, camera state, ghost sync, and replay coordination
-  api.js          Backend HTTP client with graceful offline fallback (Phase 3)
+  api.js          Backend HTTP client with same-origin cloud proxy & offline fallback
+  supabase.js     Pinned @supabase/supabase-js Auth & per-user cloud scenes client
+  main.js         Simulation loop, camera, ghost sync, auth flow, and replay coordination
+  vercel.json     Vercel same-origin rewrite (/ml-api/* -> Render ML backend)
 
 Backend/
-  app.py          Flask REST API (/health, /predict, /scenes)
-  requirement.txt Pinned Python dependencies
-  logic/utils.py  SI physics mirror, feature extraction, and OOD bounds
-  logic/controller.py Dataset generator, model trainer, and inference controller
+  app.py          Flask + Gunicorn REST API (/health, /status, /predict, /solve-challenge, /scenes)
+  requirement.txt Pinned Python & WSGI dependencies
+  supabase_schema.sql Postgres table, grants, and RLS policies for Cloud Saved Scenes
+  logic/utils.py  SI physics mirror, feature extraction, and In-Distribution bounds
+  logic/controller.py Dataset generator, ML trainer, Challenge solver, and inference controller
   models/ml_model.pkl Trained scikit-learn HistGradientBoostingRegressor bundle
-  data/saved_scene.json Saved experiment scenes store
+  data/saved_scene.json Local saved scenes store fallback
+
+.github/workflows/
+  keep-supabase-alive.yml Scheduled ping to keep Supabase free tier active
+
+render.yaml       Render Blueprint config for the Python ML web service
 HIG.md            Human Interface Guidelines for the simulator UI
 ```
 
@@ -86,12 +104,10 @@ HIG.md            Human Interface Guidelines for the simulator UI
 - Live LaTeX equations with highlighted computation readouts, live telemetry graphs, and Light/Dark themes.
 
 ### Phase 2: Textbook Ideal vs. Real World (Complete)
-- Toggleable air resistance (quadratic drag `Fd = 0.5 * rho * Cd * A * v^2`) and wind controls.
-- Environment presets (Earth, Moon, Mars, Jupiter) and object presets (Bowling Ball, Basketball, Tennis Ball, Ping-Pong Ball).
-- Ideal vs. Reality ghost ball overlay comparing textbook vacuum motion against real drag trajectories.
-- 1-click Demo experiments (Apollo 15 Moon/Earth drops, Tennis Serve vs. Headwind, Mars Low-Gravity Arc) and shareable experiment URLs (`?exp=...`).
+- Toggleable quadratic air drag (`Fd = 0.5 * rho * Cd * A * v^2`) and wind controls with terminal velocity telemetry.
+- Planet and object presets, Ghost comparison modes (`Vacuum`, `Earth`, `Previous Run`), dashed Ghost curve overlay on the live chart, 1-click Demo experiments, URL share, clickable Replay Keyframes with slider track marks, draggable chart scrubbing, and adaptive Light/Dark logo.
 
-### Phase 3: Backend API & ML Surrogate Lab (Complete)
-- Trained and validated `Backend/models/ml_model.pkl` on SI-unit simulated physics trajectories (including quadratic air drag and wind).
-- Exposed `/health`, `/predict`, and `/scenes` endpoints via `Backend/app.py` with pinned dependencies in `Backend/requirement.txt`.
-- Integrated `Frontend/api.js` for Human vs. ML vs. Physics prediction comparison, In-Distribution vs. Out-of-Distribution badges, honest MAE/RMSE metrics, scene persistence, and offline fallback.
+### Phase 3: Cloud ML Surrogate, Auth & Saved Scenes (Complete)
+- Trained and validated `Backend/models/ml_model.pkl` on SI-unit trajectories across all 5 lessons.
+- Deployed `Backend/app.py` to Render via `render.yaml` and `gunicorn`, wired to Vercel via `/ml-api` rewrite in `Frontend/vercel.json` to bypass cross-origin adblocker/CORS blocks.
+- Integrated `Frontend/supabase.js` (`Google OAuth`, `Email/Password`, password reveal & recovery) and RLS-protected `public.physics_scenes` storage while keeping Guest Mode open.
