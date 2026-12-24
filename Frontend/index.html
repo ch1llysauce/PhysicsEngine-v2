@@ -17,7 +17,15 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <img src="favicon.svg" alt="" class="brand-icon" width="32" height="32" />
+      <svg class="brand-icon" viewBox="0 0 64 64" width="32" height="32" fill="none" aria-hidden="true">
+        <rect class="logo-bg" width="64" height="64" rx="14" />
+        <rect class="logo-frame" x="2" y="2" width="60" height="60" rx="12" stroke-width="1.5" />
+        <path class="logo-arc" d="M12 48 Q27 14 50 38" stroke-width="3" stroke-dasharray="4 4" stroke-linecap="round" />
+        <line class="logo-ground" x1="12" y1="48" x2="52" y2="48" stroke-width="2.5" stroke-linecap="round" />
+        <circle class="logo-ball" cx="32" cy="24" r="9.5" stroke-width="1.5" />
+        <circle cx="29" cy="21" r="2.5" fill="#ffffff" fill-opacity="0.7" />
+        <path class="logo-arrow" d="M40 20 L49 15 M49 15 L44 15 M49 15 L47.5 19.5" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
       <div>
         <h1>2D Physics Lab <span>v2</span></h1>
         <p class="subtitle">Interactive 2D Mechanics &amp; Motion Lab</p>
@@ -242,22 +250,41 @@
       <button id="closeAuthBtn" type="button" class="btn btn-sm btn-ghost" aria-label="Close sign in dialog">Close</button>
     </div>
     <p class="auth-subtitle">Sign in to save and sync your physics experiments across devices. Simulator and ML predictions always stay open for guests.</p>
-    <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
+    <button id="googleAuthBtn" type="button" class="auth-google-btn">
+      <svg class="google-icon" viewBox="0 0 18 18" aria-hidden="true">
+        <path fill="#4285F4" d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844a4.14 4.14 0 0 1-1.796 2.716v2.259h2.908c1.702-1.567 2.684-3.875 2.684-6.615z"/>
+        <path fill="#34A853" d="M9 18c2.43 0 4.467-.806 5.956-2.18l-2.908-2.259c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332A8.997 8.997 0 0 0 9 18z"/>
+        <path fill="#FBBC05" d="M3.964 10.71A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.282-1.71V4.958H.957A8.996 8.996 0 0 0 0 9c0 1.452.348 2.827.957 4.042l3.007-2.332z"/>
+        <path fill="#EA4335" d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.958L3.964 7.29C4.672 5.163 6.656 3.58 9 3.58z"/>
+      </svg>
+      <span>Continue with Google</span>
+    </button>
+    <div id="authDivider" class="auth-divider"><span>or with email</span></div>
+    <div id="authTabs" class="auth-tabs" role="tablist" aria-label="Authentication mode">
       <button id="authTabSignIn" type="button" class="auth-tab active" role="tab" aria-selected="true">Sign In</button>
       <button id="authTabSignUp" type="button" class="auth-tab" role="tab" aria-selected="false">Create Account</button>
     </div>
     <form id="authForm" class="auth-form">
-      <label class="auth-field">
+      <label id="authEmailField" class="auth-field">
         <span>Email</span>
         <input id="authEmailInput" type="email" autocomplete="email" required placeholder="you@example.com" />
       </label>
-      <label class="auth-field">
-        <span>Password</span>
-        <input id="authPasswordInput" type="password" autocomplete="current-password" minlength="6" required placeholder="At least 6 characters" />
-      </label>
+      <div id="authPasswordField" class="auth-field">
+        <div class="auth-field-head">
+          <label id="authPasswordLabel" for="authPasswordInput">Password</label>
+          <button id="forgotPasswordBtn" type="button" class="auth-link-btn">Forgot password?</button>
+        </div>
+        <div class="auth-password-wrap">
+          <input id="authPasswordInput" type="password" autocomplete="current-password" minlength="6" required placeholder="At least 6 characters" />
+          <button id="togglePasswordBtn" type="button" class="auth-eye-btn" aria-label="Show password" aria-pressed="false" title="Show or hide password">
+            <svg id="togglePasswordIcon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></svg>
+          </button>
+        </div>
+      </div>
       <div id="authMessage" class="auth-message hidden" role="status"></div>
       <div class="auth-actions">
-        <button id="authSubmitBtn" type="submit" class="btn btn-primary">Sign In</button>
+        <button id="authBackBtn" type="button" class="btn btn-sm btn-ghost hidden">Back to Sign In</button>
+        <button id="authSubmitBtn" type="submit" class="btn btn-primary auth-submit-btn">Sign In</button>
       </div>
     </form>
   </dialog>

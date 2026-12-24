@@ -72,7 +72,10 @@ import {
   onAuthChange,
   signInWithEmail,
   signUpWithEmail,
+  signInWithGoogle,
   signOutUser,
+  sendPasswordResetEmail,
+  updateUserPassword,
   fetchCloudScenes,
   saveCloudScene,
   deleteCloudScene
@@ -2360,9 +2363,35 @@ helpModal?.addEventListener("click", (e) => {
 const authModal = document.getElementById("authModal");
 const authTabSignIn = document.getElementById("authTabSignIn");
 const authTabSignUp = document.getElementById("authTabSignUp");
+const authTabsEl = document.getElementById("authTabs");
+const authDividerEl = document.getElementById("authDivider");
+const authEmailField = document.getElementById("authEmailField");
+const authEmailInput = document.getElementById("authEmailInput");
+const authPasswordField = document.getElementById("authPasswordField");
+const authPasswordLabel = document.getElementById("authPasswordLabel");
 const authPasswordInput = document.getElementById("authPasswordInput");
+const togglePasswordBtn = document.getElementById("togglePasswordBtn");
+const togglePasswordIcon = document.getElementById("togglePasswordIcon");
+const forgotPasswordBtn = document.getElementById("forgotPasswordBtn");
+const authBackBtn = document.getElementById("authBackBtn");
 const authMessageEl = document.getElementById("authMessage");
 const authSubmitBtn = document.getElementById("authSubmitBtn");
+const googleAuthBtn = document.getElementById("googleAuthBtn");
+
+const EYE_OPEN_SVG = '<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>';
+const EYE_CLOSED_SVG = '<path d="M2 2l12 12"/><path d="M6.6 6.7A2 2 0 0 0 9.3 9.4"/><path d="M10.7 12.2A7 7 0 0 1 8 12.5C3.9 12.5 1.5 8 1.5 8a12 12 0 0 1 2.7-3.3"/><path d="M6.4 3.7A6.5 6.5 0 0 1 8 3.5C12.1 3.5 14.5 8 14.5 8a12 12 0 0 1-1.9 2.6"/>';
+
+function setPasswordVisible(visible) {
+  if (!authPasswordInput) return;
+  authPasswordInput.type = visible ? "text" : "password";
+  if (togglePasswordBtn) {
+    togglePasswordBtn.setAttribute("aria-pressed", String(visible));
+    togglePasswordBtn.setAttribute("aria-label", visible ? "Hide password" : "Show password");
+  }
+  if (togglePasswordIcon) {
+    togglePasswordIcon.innerHTML = visible ? EYE_CLOSED_SVG : EYE_OPEN_SVG;
+  }
+}
 
 function setAuthMessage(text = "", type = "") {
   if (!authMessageEl) return;
@@ -2373,26 +2402,74 @@ function setAuthMessage(text = "", type = "") {
 }
 
 function setAuthMode(mode) {
-  authMode = mode === "signup" ? "signup" : "signin";
+  authMode = ["signup", "reset", "update"].includes(mode) ? mode : "signin";
+  const isSignIn = authMode === "signin";
   const isSignUp = authMode === "signup";
-  authTabSignIn?.classList.toggle("active", !isSignUp);
+  const isReset = authMode === "reset";
+  const isUpdate = authMode === "update";
+  const isAuthTabs = isSignIn || isSignUp;
+
+  authTabSignIn?.classList.toggle("active", isSignIn);
   authTabSignUp?.classList.toggle("active", isSignUp);
-  authTabSignIn?.setAttribute("aria-selected", String(!isSignUp));
+  authTabSignIn?.setAttribute("aria-selected", String(isSignIn));
   authTabSignUp?.setAttribute("aria-selected", String(isSignUp));
+
+  googleAuthBtn?.classList.toggle("hidden", !isAuthTabs);
+  authDividerEl?.classList.toggle("hidden", !isAuthTabs);
+  authTabsEl?.classList.toggle("hidden", !isAuthTabs);
+
+  authEmailField?.classList.toggle("hidden", isUpdate);
+  if (authEmailInput) authEmailInput.required = !isUpdate;
+
+  authPasswordField?.classList.toggle("hidden", isReset);
   if (authPasswordInput) {
-    authPasswordInput.autocomplete = isSignUp ? "new-password" : "current-password";
+    authPasswordInput.required = !isReset;
+    authPasswordInput.autocomplete = isSignUp || isUpdate ? "new-password" : "current-password";
   }
+  if (authPasswordLabel) {
+    authPasswordLabel.textContent = isUpdate ? "New Password" : "Password";
+  }
+
+  forgotPasswordBtn?.classList.toggle("hidden", !isSignIn);
+  authBackBtn?.classList.toggle("hidden", !isReset);
+
   if (authSubmitBtn) {
-    authSubmitBtn.textContent = isSignUp ? "Create Account" : "Sign In";
+    if (isSignUp) authSubmitBtn.textContent = "Create Account";
+    else if (isReset) authSubmitBtn.textContent = "Send Reset Link";
+    else if (isUpdate) authSubmitBtn.textContent = "Update Password";
+    else authSubmitBtn.textContent = "Sign In";
   }
 }
 
 function openAuthModal(mode = "signin", infoText = "") {
+  setPasswordVisible(false);
   setAuthMode(mode);
   setAuthMessage(infoText, "");
+  if (googleAuthBtn) googleAuthBtn.disabled = false;
   authModal?.showModal();
-  document.getElementById("authEmailInput")?.focus();
+  if (mode === "update") {
+    authPasswordInput?.focus();
+  } else {
+    authEmailInput?.focus();
+  }
 }
+
+togglePasswordBtn?.addEventListener("click", () => {
+  const nextVisible = authPasswordInput?.type === "password";
+  setPasswordVisible(nextVisible);
+  authPasswordInput?.focus();
+});
+
+forgotPasswordBtn?.addEventListener("click", () => {
+  setAuthMode("reset");
+  setAuthMessage("Enter your email address and we will send a password reset link.", "");
+  authEmailInput?.focus();
+});
+
+authBackBtn?.addEventListener("click", () => {
+  setAuthMode("signin");
+  setAuthMessage("", "");
+});
 
 authTabSignIn?.addEventListener("click", () => {
   setAuthMode("signin");
@@ -2420,12 +2497,52 @@ document.getElementById("authBtn")?.addEventListener("click", async () => {
   openAuthModal("signin");
 });
 
+googleAuthBtn?.addEventListener("click", async () => {
+  if (googleAuthBtn) googleAuthBtn.disabled = true;
+  setAuthMessage("", "");
+  const res = await signInWithGoogle();
+  if (!res.ok) {
+    if (googleAuthBtn) googleAuthBtn.disabled = false;
+    setAuthMessage(res.error || "Could not start Google sign-in.", "error");
+  }
+});
+
 document.getElementById("authForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const email = (document.getElementById("authEmailInput")?.value || "").trim();
+  const email = (authEmailInput?.value || "").trim();
   const password = authPasswordInput?.value || "";
-  if (!email || !password) return;
 
+  if (authMode === "reset") {
+    if (!email) return;
+    if (authSubmitBtn) authSubmitBtn.disabled = true;
+    setAuthMessage("", "");
+    const res = await sendPasswordResetEmail(email);
+    if (authSubmitBtn) authSubmitBtn.disabled = false;
+    if (!res.ok) {
+      setAuthMessage(res.error || "Could not send reset email.", "error");
+      return;
+    }
+    setAuthMessage("Reset link sent! Check your email inbox and open the link to set a new password.", "success");
+    return;
+  }
+
+  if (authMode === "update") {
+    if (!password) return;
+    if (authSubmitBtn) authSubmitBtn.disabled = true;
+    setAuthMessage("", "");
+    const res = await updateUserPassword(password);
+    if (authSubmitBtn) authSubmitBtn.disabled = false;
+    if (!res.ok) {
+      setAuthMessage(res.error || "Could not update password.", "error");
+      return;
+    }
+    if (authPasswordInput) authPasswordInput.value = "";
+    authModal?.close();
+    alert("Your password has been updated.");
+    return;
+  }
+
+  if (!email || !password) return;
   if (authSubmitBtn) authSubmitBtn.disabled = true;
   setAuthMessage("", "");
   const res = authMode === "signup"
@@ -2527,13 +2644,16 @@ if (!sharedExperiment || !loadExperimentState(sharedExperiment)) {
   switchLesson(LESSON_CONFIG[savedLesson] ? savedLesson : "freefall");
 }
 if (isSupabaseConfigured()) {
-  onAuthChange(async (user) => {
+  onAuthChange(async (user, event) => {
     authUser = user;
     if (!user && activeDemoId.startsWith("scene:")) {
       setActiveDemo("");
     }
     await refreshSavedScenes();
     updateUIState();
+    if (event === "PASSWORD_RECOVERY") {
+      openAuthModal("update", "Choose a new password for your account.");
+    }
   });
   getSignedInUser().then(async (user) => {
     authUser = user;

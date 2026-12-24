@@ -67,11 +67,43 @@ export async function signUpWithEmail(email, password) {
   return { ok: true, user: data?.user ?? null, needsConfirm, error: null };
 }
 
+export async function signInWithGoogle() {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, error: "Supabase not configured" };
+  const redirectTo = typeof window !== "undefined" ? `${window.location.origin}${window.location.pathname}` : undefined;
+  const { data, error } = await client.auth.signInWithOAuth({
+    provider: "google",
+    options: redirectTo ? { redirectTo } : undefined
+  });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, url: data?.url ?? null, error: null };
+}
+
 export async function signOutUser() {
   const client = getSupabaseClient();
   if (!client) return { ok: true, error: null };
   const { error } = await client.auth.signOut();
   return { ok: !error, error: error?.message ?? null };
+}
+
+export async function sendPasswordResetEmail(email) {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, error: "Supabase not configured" };
+  const redirectTo = typeof window !== "undefined" ? `${window.location.origin}${window.location.pathname}` : undefined;
+  const { error } = await client.auth.resetPasswordForEmail(
+    email,
+    redirectTo ? { redirectTo } : undefined
+  );
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, error: null };
+}
+
+export async function updateUserPassword(newPassword) {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, error: "Supabase not configured" };
+  const { error } = await client.auth.updateUser({ password: newPassword });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, error: null };
 }
 
 export async function fetchCloudScenes() {

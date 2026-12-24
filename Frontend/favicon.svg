@@ -1,9 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="14" fill="#18181b" />
-  <rect x="2" y="2" width="60" height="60" rx="12" stroke="#2e323b" stroke-width="1.5" />
-  <path d="M12 48 Q27 14 50 38" stroke="#4589ff" stroke-width="3" stroke-dasharray="4 4" stroke-linecap="round" />
-  <line x1="12" y1="48" x2="52" y2="48" stroke="#71717a" stroke-width="2.5" stroke-linecap="round" />
-  <circle cx="32" cy="24" r="9.5" fill="#0f62fe" stroke="#93c5fd" stroke-width="1.5" />
-  <circle cx="29" cy="21" r="2.5" fill="#ffffff" fill-opacity="0.65" />
-  <path d="M40 20 L49 15 M49 15 L44 15 M49 15 L47.5 19.5" stroke="#ea7a4d" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+  <style>
+    .bg { fill: #faf9f6; }
+    .frame { stroke: #d4d1c8; }
+    .arc { stroke: #1b4db3; }
+    .ground { stroke: #71717a; }
+    .ball { fill: #1b4db3; stroke: #93c5fd; }
+    .arrow { stroke: #b45309; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #18181b; }
+      .frame { stroke: #2e323b; }
+      .arc { stroke: #4589ff; }
+      .ball { fill: #0f62fe; stroke: #93c5fd; }
+      .arrow { stroke: #ea7a4d; }
+    }
+  </style>
+  <rect class="bg" width="64" height="64" rx="14" />
+  <rect class="frame" x="2" y="2" width="60" height="60" rx="12" stroke-width="1.5" />
+  <path class="arc" d="M12 48 Q27 14 50 38" stroke-width="3" stroke-dasharray="4 4" stroke-linecap="round" />
+  <line class="ground" x1="12" y1="48" x2="52" y2="48" stroke-width="2.5" stroke-linecap="round" />
+  <circle class="ball" cx="32" cy="24" r="9.5" stroke-width="1.5" />
+  <circle cx="29" cy="21" r="2.5" fill="#ffffff" fill-opacity="0.7" />
+  <path class="arrow" d="M40 20 L49 15 M49 15 L44 15 M49 15 L47.5 19.5" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
 </svg>
