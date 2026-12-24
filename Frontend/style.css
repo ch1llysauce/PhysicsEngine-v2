@@ -64,7 +64,11 @@ select:focus {
   outline: none;
 }
 
-button:focus-visible,
+button:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
 input:focus-visible,
 select:focus-visible {
   outline: none;
@@ -443,6 +447,34 @@ select:focus-visible {
   outline-offset: 1px;
 }
 
+.auth-pw-rules {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.auth-pw-rules.hidden {
+  display: none;
+}
+
+.pw-rule {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.pw-rule.met {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: rgba(21, 128, 61, 0.08);
+}
+
 .auth-message {
   font-size: 0.8rem;
   line-height: 1.4;
@@ -477,6 +509,34 @@ select:focus-visible {
 
 .auth-submit-btn {
   margin-left: auto;
+}
+
+.app-modal {
+  max-width: 410px;
+}
+
+.app-modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.app-modal-message {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.app-modal-message.hidden {
+  display: none;
+}
+
+.app-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
 }
 
 .lab-layout {
@@ -1609,6 +1669,29 @@ label:has(> input[type="checkbox"]:disabled) {
   background: var(--surface);
 }
 
+.btn-soft {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: var(--primary);
+}
+
+.btn-soft:hover:not(:disabled) {
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+
+.btn-muted {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #475569;
+}
+
+.btn-muted:hover:not(:disabled) {
+  background: #e2e8f0;
+  border-color: #94a3b8;
+  color: #1e293b;
+}
+
 .prediction-result {
   margin-top: 8px;
   display: flex;
@@ -1946,7 +2029,30 @@ label:has(> input[type="checkbox"]:disabled) {
   color: #ffffff;
 }
 
-[data-theme="dark"] button:focus-visible,
+[data-theme="dark"] .btn-soft {
+  background: rgba(107, 147, 214, 0.14);
+  border-color: rgba(107, 147, 214, 0.35);
+  color: #93c5fd;
+}
+
+[data-theme="dark"] .btn-soft:hover:not(:disabled) {
+  background: rgba(107, 147, 214, 0.24);
+  border-color: rgba(107, 147, 214, 0.55);
+  color: #bfdbfe;
+}
+
+[data-theme="dark"] .btn-muted {
+  background: #252830;
+  border-color: #3a3f4b;
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .btn-muted:hover:not(:disabled) {
+  background: #2f343f;
+  border-color: #4b5263;
+  color: #f4f4f5;
+}
+
 [data-theme="dark"] input:focus-visible,
 [data-theme="dark"] select:focus-visible {
   box-shadow: 0 0 0 3px rgba(107, 147, 214, 0.45);

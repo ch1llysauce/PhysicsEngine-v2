@@ -46,7 +46,10 @@ import {
   renderEquationsPanel,
   updateEquationPanel,
   extractKeyframes,
-  renderReplayKeyframes
+  renderReplayKeyframes,
+  showAppAlert,
+  showAppConfirm,
+  showAppPrompt
 } from "./ui.js";
 import { LESSON_EQUATIONS, getEquationsForLesson } from "./equations.js";
 import {
@@ -2255,7 +2258,13 @@ async function handleSaveScene() {
   }
 
   const defaultName = `${LESSON_CONFIG[currentLesson]?.title ?? currentLesson} (${envState.planet})`;
-  const name = window.prompt("Save scene name:", defaultName);
+  const name = await showAppPrompt({
+    title: "Save Experiment",
+    label: "Scene Name",
+    defaultValue: defaultName,
+    placeholder: "Enter a name for this scene",
+    confirmText: "Save"
+  });
   if (!name || !name.trim()) return;
 
   const snapshot = getCurrentExperimentSnapshot();
@@ -2268,7 +2277,10 @@ async function handleSaveScene() {
       mlOnline = false;
       updateUIState();
     }
-    alert(`Could not save scene: ${res.error || "Service unavailable"}`);
+    await showAppAlert({
+      title: "Could Not Save Scene",
+      message: res.error || "Service unavailable"
+    });
     return;
   }
 
@@ -2287,7 +2299,13 @@ async function handleDeleteScene() {
   const sceneId = activeDemoId.slice(6);
   const found = savedScenesCache.find((s) => s.id === sceneId);
   const label = found?.name ?? sceneId;
-  if (!window.confirm(`Delete saved scene "${label}"?`)) return;
+  const confirmed = await showAppConfirm({
+    title: "Delete Saved Scene",
+    message: `Delete "${label}" from your saved scenes? This cannot be undone.`,
+    confirmText: "Delete",
+    tone: "danger"
+  });
+  if (!confirmed) return;
 
   const res = authUser ? await deleteCloudScene(sceneId) : await deleteSavedScene(sceneId);
   if (!res.ok) {
@@ -2295,7 +2313,10 @@ async function handleDeleteScene() {
       mlOnline = false;
       updateUIState();
     }
-    alert(`Could not delete scene: ${res.error || "Service unavailable"}`);
+    await showAppAlert({
+      title: "Could Not Delete Scene",
+      message: res.error || "Service unavailable"
+    });
     return;
   }
   setActiveDemo("");
@@ -2401,6 +2422,32 @@ function setAuthMessage(text = "", type = "") {
   authMessageEl.classList.toggle("is-success", type === "success");
 }
 
+function checkPasswordStrength(password) {
+  const hasLen = password.length >= 8;
+  const hasLetter = /[A-Za-z]/.test(password);
+  const hasDigit = /\d/.test(password);
+  return {
+    valid: hasLen && hasLetter && hasDigit,
+    hasLen,
+    hasLetter,
+    hasDigit,
+    message: "Password must be at least 8 characters and include both a letter and a number."
+  };
+}
+
+function updatePasswordRulesUI() {
+  const rulesEl = document.getElementById("authPasswordRules");
+  if (!rulesEl) return;
+  const showRules = authMode === "signup" || authMode === "update";
+  rulesEl.classList.toggle("hidden", !showRules);
+  if (!showRules) return;
+
+  const res = checkPasswordStrength(authPasswordInput?.value || "");
+  document.getElementById("pwRuleLen")?.classList.toggle("met", res.hasLen);
+  document.getElementById("pwRuleLetter")?.classList.toggle("met", res.hasLetter);
+  document.getElementById("pwRuleDigit")?.classList.toggle("met", res.hasDigit);
+}
+
 function setAuthMode(mode) {
   authMode = ["signup", "reset", "update"].includes(mode) ? mode : "signin";
   const isSignIn = authMode === "signin";
@@ -2408,6 +2455,7 @@ function setAuthMode(mode) {
   const isReset = authMode === "reset";
   const isUpdate = authMode === "update";
   const isAuthTabs = isSignIn || isSignUp;
+  const requiresStrongPw = isSignUp || isUpdate;
 
   authTabSignIn?.classList.toggle("active", isSignIn);
   authTabSignUp?.classList.toggle("active", isSignUp);
@@ -2424,7 +2472,11 @@ function setAuthMode(mode) {
   authPasswordField?.classList.toggle("hidden", isReset);
   if (authPasswordInput) {
     authPasswordInput.required = !isReset;
-    authPasswordInput.autocomplete = isSignUp || isUpdate ? "new-password" : "current-password";
+    authPasswordInput.minLength = requiresStrongPw ? 8 : 6;
+    authPasswordInput.placeholder = requiresStrongPw
+      ? "At least 8 chars (letter + number)"
+      : "Enter your password";
+    authPasswordInput.autocomplete = requiresStrongPw ? "new-password" : "current-password";
   }
   if (authPasswordLabel) {
     authPasswordLabel.textContent = isUpdate ? "New Password" : "Password";
@@ -2432,6 +2484,7 @@ function setAuthMode(mode) {
 
   forgotPasswordBtn?.classList.toggle("hidden", !isSignIn);
   authBackBtn?.classList.toggle("hidden", !isReset);
+  updatePasswordRulesUI();
 
   if (authSubmitBtn) {
     if (isSignUp) authSubmitBtn.textContent = "Create Account";
@@ -2453,6 +2506,8 @@ function openAuthModal(mode = "signin", infoText = "") {
     authEmailInput?.focus();
   }
 }
+
+authPasswordInput?.addEventListener("input", updatePasswordRulesUI);
 
 togglePasswordBtn?.addEventListener("click", () => {
   const nextVisible = authPasswordInput?.type === "password";
@@ -2486,7 +2541,12 @@ authModal?.addEventListener("click", (e) => {
 
 document.getElementById("authBtn")?.addEventListener("click", async () => {
   if (authUser) {
-    if (!window.confirm(`Sign out of ${authUser.email || "your account"}?`)) return;
+    const confirmed = await showAppConfirm({
+      title: "Sign Out",
+      message: `Sign out of ${authUser.email || "your account"}?`,
+      confirmText: "Sign Out"
+    });
+    if (!confirmed) return;
     await signOutUser();
     authUser = null;
     if (activeDemoId.startsWith("scene:")) setActiveDemo("");
@@ -2528,6 +2588,11 @@ document.getElementById("authForm")?.addEventListener("submit", async (e) => {
 
   if (authMode === "update") {
     if (!password) return;
+    const strength = checkPasswordStrength(password);
+    if (!strength.valid) {
+      setAuthMessage(strength.message, "error");
+      return;
+    }
     if (authSubmitBtn) authSubmitBtn.disabled = true;
     setAuthMessage("", "");
     const res = await updateUserPassword(password);
@@ -2538,11 +2603,21 @@ document.getElementById("authForm")?.addEventListener("submit", async (e) => {
     }
     if (authPasswordInput) authPasswordInput.value = "";
     authModal?.close();
-    alert("Your password has been updated.");
+    await showAppAlert({
+      title: "Password Updated",
+      message: "Your password has been updated successfully."
+    });
     return;
   }
 
   if (!email || !password) return;
+  if (authMode === "signup") {
+    const strength = checkPasswordStrength(password);
+    if (!strength.valid) {
+      setAuthMessage(strength.message, "error");
+      return;
+    }
+  }
   if (authSubmitBtn) authSubmitBtn.disabled = true;
   setAuthMessage("", "");
   const res = authMode === "signup"
@@ -2598,7 +2673,7 @@ document.getElementById("themeBtn")?.addEventListener("click", () => {
 });
 
 window.addEventListener("keydown", (e) => {
-  if (helpModal?.open || authModal?.open) return;
+  if (helpModal?.open || authModal?.open || document.getElementById("appModal")?.open) return;
   const tag = document.activeElement?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
@@ -2645,12 +2720,23 @@ if (!sharedExperiment || !loadExperimentState(sharedExperiment)) {
   const savedLesson = localStorage.getItem("currentLesson");
   switchLesson(LESSON_CONFIG[savedLesson] ? savedLesson : "freefall");
 }
+function cleanEmptyUrlHash() {
+  const hash = window.location.hash || "";
+  if (hash.includes("access_token") || hash.includes("refresh_token") || hash.includes("error")) return;
+  if (window.location.href.endsWith("#") || hash === "#") {
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  }
+}
+
+window.addEventListener("hashchange", cleanEmptyUrlHash);
+
 if (isSupabaseConfigured()) {
   onAuthChange(async (user, event) => {
     authUser = user;
     if (!user && activeDemoId.startsWith("scene:")) {
       setActiveDemo("");
     }
+    cleanEmptyUrlHash();
     await refreshSavedScenes();
     updateUIState();
     if (event === "PASSWORD_RECOVERY") {
@@ -2659,9 +2745,12 @@ if (isSupabaseConfigured()) {
   });
   getSignedInUser().then(async (user) => {
     authUser = user;
+    cleanEmptyUrlHash();
     await refreshSavedScenes();
     updateUIState();
   });
+} else {
+  cleanEmptyUrlHash();
 }
 refreshBackendStatus(false);
 requestAnimationFrame(tick);

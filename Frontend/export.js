@@ -1,4 +1,5 @@
 import { computeTelemetry } from "./physics.js";
+import { showAppAlert } from "./ui.js";
 
 export function triggerDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -66,7 +67,10 @@ export function startWebmExport({
 }) {
   if (!recordedFrames || recordedFrames.length === 0) return false;
   if (!canvas?.captureStream || typeof MediaRecorder === "undefined") {
-    alert("WebM video export is not supported in this browser. Try JSON or CSV export instead.");
+    showAppAlert({
+      title: "Video Export Unavailable",
+      message: "WebM video export is not supported in this browser. Try JSON or CSV export instead."
+    });
     return false;
   }
 
@@ -77,7 +81,10 @@ export function startWebmExport({
       : "video/webm";
 
   if (!supportedMime) {
-    alert("WebM video export is not supported in this browser. Try JSON or CSV export instead.");
+    showAppAlert({
+      title: "Video Export Unavailable",
+      message: "WebM video export is not supported in this browser. Try JSON or CSV export instead."
+    });
     return false;
   }
 
@@ -113,7 +120,10 @@ export function startWebmExport({
     recorder = new MediaRecorder(stream, { mimeType: supportedMime });
   } catch {
     finishExport(false, chunks);
-    alert("Could not start WebM video recording in this browser. Try JSON or CSV export instead.");
+    showAppAlert({
+      title: "Video Export Unavailable",
+      message: "Could not start WebM video recording in this browser. Try JSON or CSV export instead."
+    });
     return false;
   }
 

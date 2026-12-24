@@ -13,10 +13,11 @@
   <meta name="apple-mobile-web-app-title" content="PhysicsLab v2" />
 
   <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://2d-physics-lab.vercel.app/" />
   <meta property="og:site_name" content="2D Physics Lab v2" />
   <meta property="og:title" content="2D Physics Lab v2 | Interactive Mechanics &amp; ML Simulator" />
   <meta property="og:description" content="Simulate Free Fall, Kinematics, Forces, Friction, and Work &amp; Energy in SI units with live LaTeX math, air drag ghosts, and ML predictions." />
-  <meta property="og:image" content="/og-preview.png" />
+  <meta property="og:image" content="https://2d-physics-lab.vercel.app/og-preview.png" />
   <meta property="og:image:type" content="image/png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
@@ -25,7 +26,7 @@
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="2D Physics Lab v2 | Interactive Mechanics &amp; ML Simulator" />
   <meta name="twitter:description" content="Simulate Free Fall, Kinematics, Forces, Friction, and Work &amp; Energy in SI units with live LaTeX math, air drag ghosts, and ML predictions." />
-  <meta name="twitter:image" content="/og-preview.png" />
+  <meta name="twitter:image" content="https://2d-physics-lab.vercel.app/og-preview.png" />
   <meta name="twitter:image:alt" content="2D Physics Lab v2 preview showing trajectory curve, vacuum ghost comparison, ML pin, and live telemetry" />
 
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
@@ -84,24 +85,24 @@
         </optgroup>
         <optgroup id="savedScenesGroup" label="Saved Scenes (Backend)" class="hidden"></optgroup>
       </select>
-      <button id="saveSceneBtn" type="button" class="btn btn-sm btn-ghost hidden" title="Save current experiment to backend">
+      <button id="saveSceneBtn" type="button" class="btn btn-sm btn-accent hidden" title="Save current experiment to backend">
         <span>Save</span>
       </button>
       <button id="deleteSceneBtn" type="button" class="btn btn-sm btn-danger hidden" title="Delete selected saved scene from backend">
         <span>Delete</span>
       </button>
-      <button id="shareBtn" type="button" class="btn btn-sm btn-ghost" title="Copy shareable experiment link">
+      <button id="shareBtn" type="button" class="btn btn-sm btn-soft" title="Copy shareable experiment link">
         <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9.5l3-3"/><path d="M8.5 4.5l1.3-1.3a2.5 2.5 0 0 1 3.5 3.5L12 8"/><path d="M7.5 11.5l-1.3 1.3a2.5 2.5 0 0 1-3.5-3.5L4 8"/></svg>
         <span id="shareBtnLabel">Share</span>
       </button>
-      <button id="themeBtn" type="button" class="btn btn-sm btn-ghost" aria-label="Toggle dark theme" title="Toggle Light / Dark mode">
+      <button id="themeBtn" type="button" class="btn btn-sm btn-muted" aria-label="Toggle dark theme" title="Toggle Light / Dark mode">
         <svg id="themeIcon" class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 10.2A5.5 5.5 0 0 1 5.8 2.5a5.5 5.5 0 1 0 7.7 7.7z"/></svg>
         <span id="themeBtnLabel">Dark</span>
       </button>
-      <button id="authBtn" type="button" class="btn btn-sm btn-ghost hidden" title="Sign in to save experiments to cloud">
+      <button id="authBtn" type="button" class="btn btn-sm btn-primary hidden" title="Sign in to save experiments to cloud">
         <span id="authBtnLabel">Sign In</span>
       </button>
-      <button id="helpBtn" type="button" class="btn btn-sm btn-ghost" aria-haspopup="dialog" aria-controls="helpModal">
+      <button id="helpBtn" type="button" class="btn btn-sm btn-muted" aria-haspopup="dialog" aria-controls="helpModal">
         <svg class="btn-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M6.2 6.3a1.8 1.8 0 0 1 3.4.6c0 1.2-1.6 1.5-1.6 2.5"/><circle cx="8" cy="11.8" r="0.6" fill="currentColor" stroke="none"/></svg>
         <span>Guide</span>
       </button>
@@ -258,7 +259,7 @@
   <dialog id="helpModal" class="help-modal" tabindex="-1" aria-labelledby="helpModalTitle">
     <div class="help-modal-header">
       <h2 id="helpModalTitle">How to Use 2D Physics Lab</h2>
-      <button id="closeHelpBtn" type="button" class="btn btn-sm btn-ghost" aria-label="Close guide">Close</button>
+      <button id="closeHelpBtn" type="button" class="btn btn-sm btn-muted" aria-label="Close guide">Close</button>
     </div>
     <ul class="help-list">
       <li><strong>Explore &amp; Predict:</strong> Adjust sliders on the right, click anywhere on the canvas to drop a prediction pin, then press <strong>Play</strong> to see your accuracy score.</li>
@@ -272,7 +273,7 @@
   <dialog id="authModal" class="help-modal auth-modal" tabindex="-1" aria-labelledby="authModalTitle">
     <div class="help-modal-header">
       <h2 id="authModalTitle">Cloud Account</h2>
-      <button id="closeAuthBtn" type="button" class="btn btn-sm btn-ghost" aria-label="Close sign in dialog">Close</button>
+      <button id="closeAuthBtn" type="button" class="btn btn-sm btn-muted" aria-label="Close sign in dialog">Close</button>
     </div>
     <p class="auth-subtitle">Sign in to save and sync your physics experiments across devices. Simulator and ML predictions always stay open for guests.</p>
     <button id="googleAuthBtn" type="button" class="auth-google-btn">
@@ -300,16 +301,39 @@
           <button id="forgotPasswordBtn" type="button" class="auth-link-btn">Forgot password?</button>
         </div>
         <div class="auth-password-wrap">
-          <input id="authPasswordInput" type="password" autocomplete="current-password" minlength="6" required placeholder="At least 6 characters" />
+          <input id="authPasswordInput" type="password" autocomplete="current-password" minlength="6" required placeholder="Enter your password" />
           <button id="togglePasswordBtn" type="button" class="auth-eye-btn" aria-label="Show password" aria-pressed="false" title="Show or hide password">
             <svg id="togglePasswordIcon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></svg>
           </button>
+        </div>
+        <div id="authPasswordRules" class="auth-pw-rules hidden" aria-live="polite">
+          <span id="pwRuleLen" class="pw-rule">8+ chars</span>
+          <span id="pwRuleLetter" class="pw-rule">Letter (a-z)</span>
+          <span id="pwRuleDigit" class="pw-rule">Number (0-9)</span>
         </div>
       </div>
       <div id="authMessage" class="auth-message hidden" role="status"></div>
       <div class="auth-actions">
         <button id="authBackBtn" type="button" class="btn btn-sm btn-ghost hidden">Back to Sign In</button>
         <button id="authSubmitBtn" type="submit" class="btn btn-primary auth-submit-btn">Sign In</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="appModal" class="help-modal app-modal" tabindex="-1" aria-labelledby="appModalTitle">
+    <div class="help-modal-header">
+      <h2 id="appModalTitle">Notice</h2>
+      <button id="appModalCloseBtn" type="button" class="btn btn-sm btn-muted" aria-label="Close dialog">Close</button>
+    </div>
+    <form id="appModalForm" class="app-modal-form">
+      <p id="appModalMessage" class="app-modal-message"></p>
+      <label id="appModalInputWrap" class="auth-field hidden">
+        <span id="appModalInputLabel">Name</span>
+        <input id="appModalInput" type="text" maxlength="80" autocomplete="off" />
+      </label>
+      <div class="app-modal-actions">
+        <button id="appModalCancelBtn" type="button" class="btn btn-danger hidden">Cancel</button>
+        <button id="appModalConfirmBtn" type="submit" class="btn btn-primary">OK</button>
       </div>
     </form>
   </dialog>

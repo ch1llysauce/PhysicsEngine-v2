@@ -838,10 +838,14 @@ export function syncAuthUI(user, configured) {
   btn.classList.toggle("hidden", !configured);
   if (user) {
     btn.dataset.signedIn = "1";
+    btn.classList.remove("btn-primary");
+    btn.classList.add("btn-danger");
     btn.title = `Signed in as ${user.email || "user"} (click to sign out)`;
     if (label) label.textContent = "Sign Out";
   } else {
     btn.dataset.signedIn = "0";
+    btn.classList.remove("btn-danger");
+    btn.classList.add("btn-primary");
     btn.title = "Sign in to save experiments to cloud";
     if (label) label.textContent = "Sign In";
   }
@@ -1540,4 +1544,153 @@ export function renderReplayKeyframes(keyframes, activeFrameIdx, visible, onJump
       mark.classList.toggle("active", idx === activeFrameIdx);
     });
   }
+}
+
+let activeAppDialogCleanup = null;
+
+function openAppDialog({
+  kind = "alert",
+  title = "Notice",
+  message = "",
+  label = "Name",
+  defaultValue = "",
+  placeholder = "",
+  confirmText = "OK",
+  cancelText = "Cancel",
+  tone = "primary"
+}) {
+  const modal = document.getElementById("appModal");
+  const titleEl = document.getElementById("appModalTitle");
+  const msgEl = document.getElementById("appModalMessage");
+  const inputWrap = document.getElementById("appModalInputWrap");
+  const inputLabel = document.getElementById("appModalInputLabel");
+  const inputEl = document.getElementById("appModalInput");
+  const formEl = document.getElementById("appModalForm");
+  const cancelBtn = document.getElementById("appModalCancelBtn");
+  const closeBtn = document.getElementById("appModalCloseBtn");
+  const confirmBtn = document.getElementById("appModalConfirmBtn");
+
+  const fallbackVal = kind === "confirm" ? false : kind === "prompt" ? null : undefined;
+  if (!modal || !formEl || !confirmBtn) return Promise.resolve(fallbackVal);
+
+  if (activeAppDialogCleanup) {
+    activeAppDialogCleanup(fallbackVal);
+  }
+
+  const isPrompt = kind === "prompt";
+  const showCancel = kind === "confirm" || isPrompt;
+
+  if (titleEl) titleEl.textContent = title;
+  if (msgEl) {
+    msgEl.textContent = message;
+    msgEl.classList.toggle("hidden", !message);
+  }
+  if (inputWrap) inputWrap.classList.toggle("hidden", !isPrompt);
+  if (inputLabel) inputLabel.textContent = label;
+  if (inputEl) {
+    inputEl.required = isPrompt;
+    inputEl.value = isPrompt ? defaultValue : "";
+    inputEl.placeholder = placeholder;
+  }
+  if (cancelBtn) {
+    cancelBtn.textContent = cancelText;
+    cancelBtn.classList.toggle("hidden", !showCancel);
+    cancelBtn.classList.toggle("btn-danger", tone !== "danger");
+    cancelBtn.classList.toggle("btn-muted", tone === "danger");
+  }
+  confirmBtn.textContent = confirmText;
+  confirmBtn.classList.toggle("btn-danger", tone === "danger");
+  confirmBtn.classList.toggle("btn-primary", tone !== "danger");
+
+  return new Promise((resolve) => {
+    let settled = false;
+
+    const cleanup = (result) => {
+      if (settled) return;
+      settled = true;
+      activeAppDialogCleanup = null;
+      formEl.removeEventListener("submit", onSubmit);
+      cancelBtn?.removeEventListener("click", onCancel);
+      closeBtn?.removeEventListener("click", onCancel);
+      modal.removeEventListener("click", onBackdrop);
+      modal.removeEventListener("cancel", onNativeCancel);
+      if (modal.open) modal.close();
+      resolve(result);
+    };
+
+    const onSubmit = (e) => {
+      e.preventDefault();
+      if (isPrompt) {
+        const val = (inputEl?.value || "").trim();
+        if (!val) {
+          inputEl?.focus();
+          return;
+        }
+        cleanup(val);
+      } else if (kind === "confirm") {
+        cleanup(true);
+      } else {
+        cleanup(undefined);
+      }
+    };
+
+    const onCancel = () => cleanup(fallbackVal);
+    const onNativeCancel = (e) => {
+      e.preventDefault();
+      cleanup(fallbackVal);
+    };
+    const onBackdrop = (e) => {
+      if (e.target === modal) cleanup(fallbackVal);
+    };
+
+    activeAppDialogCleanup = cleanup;
+    formEl.addEventListener("submit", onSubmit);
+    cancelBtn?.addEventListener("click", onCancel);
+    closeBtn?.addEventListener("click", onCancel);
+    modal.addEventListener("click", onBackdrop);
+    modal.addEventListener("cancel", onNativeCancel);
+
+    modal.showModal();
+    if (isPrompt && inputEl) {
+      inputEl.focus();
+      inputEl.select();
+    } else {
+      confirmBtn.focus();
+    }
+  });
+}
+
+export function showAppAlert({ title = "Notice", message = "", okText = "OK", tone = "primary" } = {}) {
+  return openAppDialog({ kind: "alert", title, message, confirmText: okText, tone });
+}
+
+export function showAppConfirm({
+  title = "Confirm",
+  message = "",
+  confirmText = "Confirm",
+  cancelText = "Cancel",
+  tone = "primary"
+} = {}) {
+  return openAppDialog({ kind: "confirm", title, message, confirmText, cancelText, tone });
+}
+
+export function showAppPrompt({
+  title = "Enter Name",
+  message = "",
+  label = "Name",
+  defaultValue = "",
+  placeholder = "",
+  confirmText = "Save",
+  cancelText = "Cancel"
+} = {}) {
+  return openAppDialog({
+    kind: "prompt",
+    title,
+    message,
+    label,
+    defaultValue,
+    placeholder,
+    confirmText,
+    cancelText
+  });
 }
